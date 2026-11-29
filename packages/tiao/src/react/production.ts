@@ -14,7 +14,8 @@ import type { ControlsResult, Schema, TabsItem, UseControlsOptions } from './typ
  * entry, which is what shipped before this file existed.
  */
 
-export { setTiaoEnabled, setTiaoStorage } from './config'
+export function setTiaoEnabled(_enabled: boolean): void {}
+export function setTiaoStorage(_enabled: boolean): void {}
 export { DEFAULT_PANE_ID } from './controls'
 export { ControlStore } from './store'
 export type {
@@ -118,8 +119,9 @@ export function usePane(_id?: string, _options?: PaneOptions & { enabled?: boole
  * The core module is not part of this build. Matching `usePane`'s documented
  * behaviour when disabled, this never resolves rather than rejecting.
  */
-const coreNever = new Promise<never>(() => {})
+let coreNever: Promise<never> | null = null
 
 export function loadCore(): Promise<never> {
+  coreNever ??= new Promise<never>(() => {})
   return coreNever
 }

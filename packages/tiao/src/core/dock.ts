@@ -78,6 +78,8 @@ interface DockEntry extends DockShell {
   drawer: boolean
   /** drawer only: slid up into view */
   open: boolean
+  /** toggles body-wide fixed-chrome inset scanning so drawer/hidden modes run zero MutationObservers */
+  syncInsets?: (active: boolean) => void
   disposers: (() => void)[]
 }
 
@@ -208,7 +210,7 @@ export function ensureDock(host: DockHost): DockShell {
     entry.root.classList.add('tiao-dock-rooted')
     scope.root.append(entry.root)
   } else {
-    installFixedInsets(doc, entry)
+    entry.syncInsets = createFixedInsetsController(doc, entry)
     doc.body.prepend(entry.root)
   }
   applySide(scope, entry)
@@ -299,6 +301,7 @@ function applyLayout(scope: Namespace, entry: DockEntry): void {
   host.style.setProperty('--tiao-dock-inset-end', sidebar && side === 'right' ? WIDTH_VAR : '0px')
   host.classList.toggle('tiao-docked', sidebar)
   if (scope.root) return
+  entry.syncInsets?.(sidebar)
   if (sidebar || (entry.visible && entry.open)) applyPadding(scope, entry)
   else restorePadding(scope.document, entry)
 }
@@ -320,9 +323,9 @@ const OWN_UI =
  * Costs one style pass per dock toggle, then at most one per frame over the
  * nodes the app added.
  */
-function installFixedInsets(doc: Document, entry: DockEntry): void {
+function createFixedInsetsController(doc: Document, entry: DockEntry): (active: boolean) => void {
   const view = doc.defaultView
-  if (!view) return
+  if (!view) return () => {}
   const marked = new Set<Element>()
 
   const SKIP_TAGS = new Set([
@@ -351,15 +354,19 @@ function installFixedInsets(doc: Document, entry: DockEntry): void {
     return width === 0 || width >= view.innerWidth - 1
   }
 
-  // read every candidate before marking any, so styles settle once
+  // read every candidate before marking any, so styles settle once; prune tiao's own UI subtrees
   const scan = (roots: Iterable<Element>) => {
     const hits: Element[] = []
-    for (const root of roots) {
-      if (!root.isConnected) continue
-      if (spansViewport(root)) hits.push(root)
-      for (const el of root.querySelectorAll('*')) {
-        if (spansViewport(el)) hits.push(el)
+    const walk = (el: Element) => {
+      if (SKIP_TAGS.has(el.tagName) || el.matches(OWN_UI)) return
+      if (spansViewport(el)) hits.push(el)
+      for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
+        walk(child)
       }
+    }
+    for (const root of roots) {
+      if (!root.isConnected || root.closest(OWN_UI)) continue
+      walk(root)
     }
     for (const el of hits) {
       el.setAttribute(INSET_ATTR, '')
@@ -367,13 +374,12 @@ function installFixedInsets(doc: Document, entry: DockEntry): void {
     }
   }
 
-  scan([doc.body])
-
   // the page may mount its navbar after the sidebar restores itself on load.
   // Added nodes are scanned in the next frame, before it paints: a microtask
   // per mutation batch would force a style pass on every React commit.
   const added = new Set<Element>()
   let frame = 0
+  let observing = false
   const flush = () => {
     frame = 0
     scan(added)
@@ -387,13 +393,28 @@ function installFixedInsets(doc: Document, entry: DockEntry): void {
     }
     if (added.size > 0 && !frame) frame = view.requestAnimationFrame(flush)
   })
-  observer.observe(doc.body, { childList: true, subtree: true })
+
+  const sync = (active: boolean) => {
+    if (active === observing) return
+    observing = active
+    if (active) {
+      scan([doc.body])
+      observer.observe(doc.body, { childList: true, subtree: true })
+    } else {
+      observer.disconnect()
+      if (frame) {
+        view.cancelAnimationFrame(frame)
+        frame = 0
+      }
+      added.clear()
+    }
+  }
 
   entry.disposers.push(() => {
-    observer.disconnect()
-    if (frame) view.cancelAnimationFrame(frame)
+    sync(false)
     for (const el of marked) el.removeAttribute(INSET_ATTR)
   })
+  return sync
 }
 
 /** Drag the sidebar's outer edge to resize it; the page padding tracks along. */

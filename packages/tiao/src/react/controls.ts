@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useRef, useSyncExternalStore } from 'react'
 import type { ControlStore } from './store'
 import {
   type ControlsResult,
@@ -98,25 +98,11 @@ export function useControlValues<S extends Schema>(
   // biome-ignore lint/correctness/useExhaustiveDependencies: stable for the hook's lifetime
   const subscribe = useCallback((fn: () => void) => store.subscribe(keys, fn), [])
 
-  const cache = useRef<{ version: number; values: Record<string, unknown> } | null>(null)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: stable for the hook's lifetime
-  const getSnapshot = useCallback(() => {
-    const version = store.version(keys)
-    if (!cache.current || cache.current.version !== version) {
-      const values: Record<string, unknown> = {}
-      for (const { name, key, initial } of valueKeys) {
-        values[name] = store.has(key) ? store.get(key) : initial
-      }
-      cache.current = { version, values }
-    }
-    return cache.current.values
-  }, [])
-
-  const values = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
-
   // biome-ignore lint/correctness/useExhaustiveDependencies: captured on first render
   const $set = useCallback((patch: Record<string, unknown>) => {
-    for (const [name, v] of Object.entries(patch)) setValue(keyFor(folderPath, name), v)
+    store.batch(() => {
+      for (const [name, v] of Object.entries(patch)) setValue(keyFor(folderPath, name), v)
+    })
   }, [])
   // biome-ignore lint/correctness/useExhaustiveDependencies: captured on first render
   const $get = useCallback((name: string) => {
@@ -124,5 +110,19 @@ export function useControlValues<S extends Schema>(
     return store.has(key) ? store.get(key) : initials.get(name)
   }, [])
 
-  return useMemo(() => ({ ...values, $set, $get }) as ControlsResult<S>, [values, $set, $get])
+  const cache = useRef<{ version: number; result: ControlsResult<S> } | null>(null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: stable for the hook's lifetime
+  const getSnapshot = useCallback(() => {
+    const version = store.version(keys)
+    if (!cache.current || cache.current.version !== version) {
+      const values: Record<string, unknown> = { $set, $get }
+      for (const { name, key, initial } of valueKeys) {
+        values[name] = store.has(key) ? store.get(key) : initial
+      }
+      cache.current = { version, result: values as ControlsResult<S> }
+    }
+    return cache.current.result
+  }, [])
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }

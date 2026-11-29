@@ -245,6 +245,7 @@ export function createGraphSurface(
 
   return {
     resize(nextWidth, nextHeight) {
+      if (nextWidth === width && nextHeight === height) return
       width = nextWidth
       height = nextHeight
       entry.worker.postMessage({ type: 'size', id, width, height } satisfies GraphMessage)

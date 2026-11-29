@@ -47,6 +47,11 @@ function createLog(
   }
   el.addEventListener('scroll', onScroll, { passive: true })
 
+  let scrollRaf = 0
+  const scrollToEnd = () => {
+    scrollRaf = 0
+    if (stick) el.scrollTop = el.scrollHeight
+  }
   const push = (v: unknown) => {
     const text = format(v)
     if (el.childElementCount >= bufferSize) {
@@ -56,10 +61,17 @@ function createLog(
     } else {
       el.append(h('div', 'tiao-monitor-log-line', text))
     }
-    if (stick) el.scrollTop = el.scrollHeight
+    if (stick && !scrollRaf) {
+      if (typeof requestAnimationFrame === 'function')
+        scrollRaf = requestAnimationFrame(scrollToEnd)
+      else el.scrollTop = el.scrollHeight
+    }
   }
   push(ctx.value.get())
-  ctx.onDispose(() => el.removeEventListener('scroll', onScroll))
+  ctx.onDispose(() => {
+    if (scrollRaf) cancelAnimationFrame(scrollRaf)
+    el.removeEventListener('scroll', onScroll)
+  })
   ctx.onDispose(ctx.value.subscribe(push))
   return el
 }
@@ -188,12 +200,17 @@ export function createGraph(
   let lastLabelMin = NaN
   let lastLabelMax = NaN
 
+  let cachedPane: HTMLElement | null = null
+  let latestFormattedValue: string | null = null
   const sampleAt = (i: number): number => buffer[(start + i) % bufferSize]!
   const currentDpr = () => (typeof devicePixelRatio === 'number' ? devicePixelRatio : 1)
 
   const syncPaint = () => {
-    const pane = el.closest('.tiao-pane')
-    const scope = pane ? `${pane.className}|${pane.getAttribute('style') ?? ''}` : ''
+    if (!cachedPane?.isConnected) cachedPane = el.closest<HTMLElement>('.tiao-pane')
+    const pane = cachedPane
+    const scope = pane
+      ? `${pane.className}|${pane.style.getPropertyValue('--tiao-accent')}|${pane.style.getPropertyValue('--tiao-graph-accent')}|${pane.style.getPropertyValue('--tiao-graph-fill-opacity')}`
+      : ''
     if (scope === paintScope) return
     paintScope = scope
     const computed = getComputedStyle(el)
@@ -205,6 +222,24 @@ export function createGraph(
     paintAlpha = Number.isFinite(configuredOpacity)
       ? Math.min(1, Math.max(0, configuredOpacity))
       : 0.28
+  }
+
+  const updateLabel = () => {
+    if (!labelText || count === 0) return
+    if (observedMin === lastLabelMin && observedMax === lastLabelMax) return
+    lastLabelMin = observedMin
+    lastLabelMax = observedMax
+    const loText = format(observedMin)
+    const hiText = format(observedMax)
+    labelText.set(loText === hiText ? `${label} (No Change)` : `${label} (${loText}-${hiText})`)
+  }
+
+  const flushVisibleText = () => {
+    if (latestFormattedValue !== null) {
+      numberText.set(latestFormattedValue)
+      latestFormattedValue = null
+    }
+    updateLabel()
   }
 
   const resize = (rect: Pick<DOMRectReadOnly, 'width' | 'height'>) => {
@@ -223,7 +258,10 @@ export function createGraph(
       scheduleDraw()
     })
     surface.resize(width, height)
-    if (dirty) draw()
+    if (visible) {
+      flushVisibleText()
+      if (dirty) draw()
+    }
   }
   // the graph box, not the canvas: a worker fallback swaps the canvas out
   const ro =
@@ -243,7 +281,10 @@ export function createGraph(
           const entry = entries[entries.length - 1]
           if (!entry) return
           visible = entry.isIntersecting
-          if (visible && dirty) draw()
+          if (visible) {
+            flushVisibleText()
+            if (dirty) draw()
+          }
         })
       : null
   io?.observe(el)
@@ -305,6 +346,10 @@ export function createGraph(
     })
   }
   const scheduleDraw = () => {
+    if (!visible || width === 0) {
+      dirty = true
+      return
+    }
     if (drawRaf || drawTimer) return
     const wait = lastDrawAt + GRAPH_DRAW_MS - now()
     if (wait <= 0) {
@@ -317,20 +362,6 @@ export function createGraph(
     }, wait)
   }
 
-  // Label shows the observed range over the plotted window, e.g. "FPS (80-140)".
-  // Flat windows (no variance) show "(No Change)" instead of a single value.
-  // The buffer *is* the window — the parenthesized range always describes exactly
-  // what's on screen; the monitor interval determines its elapsed duration.
-  const updateLabel = () => {
-    if (!labelText || count === 0) return
-    if (observedMin === lastLabelMin && observedMax === lastLabelMax) return
-    lastLabelMin = observedMin
-    lastLabelMax = observedMax
-    const loText = format(observedMin)
-    const hiText = format(observedMax)
-    labelText.set(loText === hiText ? `${label} (No Change)` : `${label} (${loText}-${hiText})`)
-  }
-
   ctx.onDispose(() => {
     if (drawRaf) cancelAnimationFrame(drawRaf)
     if (drawTimer) clearTimeout(drawTimer)
@@ -339,7 +370,13 @@ export function createGraph(
   })
   ctx.onDispose(
     ctx.value.subscribe((v) => {
-      numberText.set(format(v))
+      const formatted = format(v)
+      if (visible) {
+        latestFormattedValue = null
+        numberText.set(formatted)
+      } else {
+        latestFormattedValue = formatted
+      }
       // Keep a transient invalid reading from poisoning the rolling scale.
       if (!Number.isFinite(v)) return
       let removed: number | undefined
@@ -385,7 +422,7 @@ export function createGraph(
           }
         }
       }
-      updateLabel()
+      if (visible) updateLabel()
       scheduleDraw()
     }),
   )

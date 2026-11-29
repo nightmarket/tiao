@@ -19,12 +19,16 @@ export const SPRINGS = {
   dodge: [0.2, 0],
 } as const
 
-const SPRINGS_CSS = `:root { ${Object.entries(SPRINGS)
-  .map(
-    ([name, [duration, bounce]]) =>
-      `--tiao-spring-${name}: ${spring(duration, bounce).toString()};`,
-  )
-  .join(' ')} }`
+let springsCss: string | null = null
+function getSpringsCss(): string {
+  springsCss ??= `:root { ${Object.entries(SPRINGS)
+    .map(
+      ([name, [duration, bounce]]) =>
+        `--tiao-spring-${name}: ${spring(duration, bounce).toString()};`,
+    )
+    .join(' ')} }`
+  return springsCss
+}
 
 /** Inject a stylesheet once per document, keyed by a data attribute (for plugins). */
 export function injectCss(doc: Document, key: string, cssText: string): void {
@@ -38,7 +42,7 @@ export function injectCss(doc: Document, key: string, cssText: string): void {
 /** Inject the core stylesheet once per document (no-op if styles.css was imported manually). */
 export function injectStyles(doc: Document): void {
   // springs come from JS, so they're injected even beside a manually imported stylesheet
-  injectCss(doc, 'data-tiao-springs', SPRINGS_CSS)
+  injectCss(doc, 'data-tiao-springs', getSpringsCss())
 
   if (doc.querySelector('style[data-tiao], link[data-tiao]')) return
   const stylesLoaded = doc.defaultView

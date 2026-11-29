@@ -45,9 +45,10 @@ export function createPerfPane(options: PerfPaneOptions = {}): PerfPaneApi {
   }
 }
 
+const INT_FORMAT = new Intl.NumberFormat('en-US')
 const round = (v: number) => String(Math.round(v))
 const ms = (v: number) => v.toFixed(2)
-const int = (v: number) => Math.round(v).toLocaleString('en-US')
+const int = (v: number) => INT_FORMAT.format(Math.round(v))
 const mb = (v: number) => v.toFixed(1)
 
 /**
@@ -61,6 +62,7 @@ export function addPerfMonitors(
 ): void {
   const { stats, capabilities, interval } = perf
   const graph = { readonly: true, view: 'graph', interval, min: 0 } as const
+  const counter = { readonly: true, interval, format: int } as const
   const fpsOpts = { ...graph, label: 'FPS', max: options.maxFps ?? 144, unit: 'FPS', format: round }
   const cpuOpts = { ...graph, label: 'CPU', unit: 'ms', format: ms }
   const gpuOpts = { ...graph, label: 'GPU', unit: 'ms', format: ms }
@@ -80,20 +82,19 @@ export function addPerfMonitors(
   }
 
   if (capabilities.counts) {
-    container.addBinding(stats, 'calls', { readonly: true, format: int })
+    container.addBinding(stats, 'calls', counter)
     container.addBinding(stats, 'frameCalls', {
-      readonly: true,
-      format: int,
+      ...counter,
       label: 'Render calls',
     })
-    container.addBinding(stats, 'triangles', { readonly: true, format: int })
-    container.addBinding(stats, 'lines', { readonly: true, format: int })
-    container.addBinding(stats, 'points', { readonly: true, format: int })
-    container.addBinding(stats, 'geometries', { readonly: true, format: int })
-    container.addBinding(stats, 'textures', { readonly: true, format: int })
+    container.addBinding(stats, 'triangles', counter)
+    container.addBinding(stats, 'lines', counter)
+    container.addBinding(stats, 'points', counter)
+    container.addBinding(stats, 'geometries', counter)
+    container.addBinding(stats, 'textures', counter)
   }
   if (capabilities.shaders) {
-    container.addBinding(stats, 'shaders', { readonly: true, format: int })
+    container.addBinding(stats, 'shaders', counter)
   }
 }
 

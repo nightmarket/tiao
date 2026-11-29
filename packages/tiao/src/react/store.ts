@@ -3,6 +3,8 @@ export class ControlStore {
   private values = new Map<string, unknown>()
   private versions = new Map<string, number>()
   private listeners = new Map<string, Set<() => void>>()
+  private batchDepth = 0
+  private pendingListeners: Set<() => void> | null = null
 
   has(key: string): boolean {
     return this.values.has(key)
@@ -17,8 +19,29 @@ export class ControlStore {
     this.values.set(key, value)
     this.versions.set(key, (this.versions.get(key) ?? 0) + 1)
     const set = this.listeners.get(key)
+    if (!set) return
+    if (this.batchDepth > 0) {
+      this.pendingListeners ??= new Set()
+      for (const fn of set) this.pendingListeners.add(fn)
+      return
+    }
     // Sets tolerate delete-during-iteration, so no defensive copy per change
-    if (set) for (const fn of set) fn()
+    for (const fn of set) fn()
+  }
+
+  /** Coalesces notifications across multiple `set` calls so each subscriber re-renders once. */
+  batch(fn: () => void): void {
+    this.batchDepth++
+    try {
+      fn()
+    } finally {
+      this.batchDepth--
+      if (this.batchDepth === 0 && this.pendingListeners) {
+        const toNotify = this.pendingListeners
+        this.pendingListeners = null
+        for (const listener of toNotify) listener()
+      }
+    }
   }
 
   /** monotonically increasing across a set of keys; cheap change detection for snapshots */

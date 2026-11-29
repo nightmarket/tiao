@@ -227,7 +227,9 @@ export class PaneManager implements ManagerApi {
         ref.api.setShowIf(() => reg.showIf!(get))
       }
     }
-    this.mountSchema(reg, container, reg.schema, get)
+    this.store.batch(() => {
+      this.mountSchema(reg, container, reg.schema, get)
+    })
   }
 
   private mountSchema(

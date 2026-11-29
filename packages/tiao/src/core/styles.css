@@ -502,6 +502,9 @@
     :has(.tiao-pane-menu.tiao-open, .tiao-import.tiao-open, .tiao-notch-menu.tiao-open)
   ) {
   opacity: 0;
+  visibility: hidden;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   box-shadow: none;
   transform: translateY(-100%);
   pointer-events: none;

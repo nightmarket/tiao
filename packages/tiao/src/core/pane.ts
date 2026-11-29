@@ -804,7 +804,11 @@ interface PaneBox {
   height: number
 }
 
+const observedPaneSizes = new WeakMap<Element, PaneBox>()
+
 function measurePane(p: Pane): PaneBox {
+  const cached = observedPaneSizes.get(p.element)
+  if (cached && cached.width > 0 && cached.height > 0) return cached
   return { width: p.element.offsetWidth, height: p.element.offsetHeight }
 }
 
@@ -848,7 +852,13 @@ function observePaneSize(pane: Pane): () => void {
         ? null
         : new ResizeObserver((entries) => {
             batchPanes(() => {
-              for (const e of entries) observedPanes.get(e.target)?.onSizeChange()
+              for (const e of entries) {
+                const box = e.borderBoxSize?.[0]
+                const width = box ? box.inlineSize : e.contentRect.width
+                const height = box ? box.blockSize : e.contentRect.height
+                if (width > 0 && height > 0) observedPaneSizes.set(e.target, { width, height })
+                observedPanes.get(e.target)?.onSizeChange()
+              }
             })
           })
   }
@@ -2223,7 +2233,22 @@ export class Pane extends Container {
 
   /** internal: the shared ResizeObserver saw this pane change size */
   onSizeChange(): void {
-    if (this._anchor && this.movable && !this.hidden) packAnchored(this.namespace, this._anchor)
+    const anchor = this._anchor
+    if (!anchor || !this.movable || this.hidden) return
+    // A lone corner-anchored pane's position doesn't depend on its own size; skip re-packing during fold animations.
+    if (
+      anchor === 'top-left' ||
+      anchor === 'top-right' ||
+      anchor === 'bottom-left' ||
+      anchor === 'bottom-right'
+    ) {
+      let count = 0
+      for (const p of panesOf(this.namespace)) {
+        if (p._anchor === anchor && p.movable && !p.hidden && ++count > 1) break
+      }
+      if (count <= 1) return
+    }
+    packAnchored(this.namespace, anchor)
   }
 
   /** internal: the window resized (coalesced to one frame for every pane) */
@@ -2295,53 +2320,57 @@ export class Pane extends Container {
       const top = stack === 0 ? (viewH - height) / 2 : viewH / 2 + stack
       return `${Math.round(top)}px`
     }
-    s.left = 'auto'
-    s.right = 'auto'
-    s.top = 'auto'
-    s.bottom = 'auto'
-    s.transform = 'none'
+    let nextLeft = 'auto'
+    let nextRight = 'auto'
+    let nextTop = 'auto'
+    let nextBottom = 'auto'
     switch (anchor) {
       case 'top-left':
-        s.top = `${inset + stack}px`
-        s.left = `${inset + col}px`
+        nextTop = `${inset + stack}px`
+        nextLeft = `${inset + col}px`
         break
       case 'top-center':
-        s.top = `${inset + stack}px`
-        s.left = centerX()
+        nextTop = `${inset + stack}px`
+        nextLeft = centerX()
         break
       case 'top-right':
-        s.top = `${inset + stack}px`
-        s.right = `${inset + col}px`
+        nextTop = `${inset + stack}px`
+        nextRight = `${inset + col}px`
         break
       case 'left-center':
-        s.left = `${inset + col}px`
-        s.top = centerY()
+        nextLeft = `${inset + col}px`
+        nextTop = centerY()
         break
       case 'center':
-        s.left = centerX()
-        s.top = centerY()
+        nextLeft = centerX()
+        nextTop = centerY()
         break
       case 'right-center':
-        s.right = `${inset + col}px`
-        s.top = centerY()
+        nextRight = `${inset + col}px`
+        nextTop = centerY()
         break
       case 'bottom-left':
-        s.bottom = `${inset + stack}px`
-        s.left = `${inset + col}px`
+        nextBottom = `${inset + stack}px`
+        nextLeft = `${inset + col}px`
         break
       case 'bottom-center':
-        s.bottom = `${inset + stack}px`
-        s.left = centerX()
+        nextBottom = `${inset + stack}px`
+        nextLeft = centerX()
         break
       case 'bottom-right':
-        s.bottom = `${inset + stack}px`
-        s.right = `${inset + col}px`
+        nextBottom = `${inset + stack}px`
+        nextRight = `${inset + col}px`
         break
       default: {
         const _exhaustive: never = anchor
         void _exhaustive
       }
     }
+    if (s.left !== nextLeft) s.left = nextLeft
+    if (s.right !== nextRight) s.right = nextRight
+    if (s.top !== nextTop) s.top = nextTop
+    if (s.bottom !== nextBottom) s.bottom = nextBottom
+    if (s.transform !== 'none') s.transform = 'none'
   }
 
   private applyDraggable(): void {
