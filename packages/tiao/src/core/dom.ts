@@ -394,6 +394,9 @@ export function setRowActive(from: Element | null | undefined, on: boolean): voi
   const row = from instanceof Element ? from.closest('.tiao-row') : null
   if (!row) return
   row.classList.toggle('tiao-row-active', on)
+  const pane = row.closest('.tiao-pane')
+  if (pane)
+    pane.classList.toggle('tiao-pane-active', on || pane.querySelector('.tiao-row-active') !== null)
 }
 
 const cursorLayers = new WeakMap<Document, HTMLElement>()
@@ -472,11 +475,25 @@ export function startDrag(ev: PointerEvent, handlers: DragHandlers): void {
     return { dx, dy, x: e.clientX, y: e.clientY, moved }
   }
 
+  let moveRaf = 0
+  let pendingMove: PointerEvent | null = null
+  const flushMove = () => {
+    moveRaf = 0
+    const next = pendingMove
+    pendingMove = null
+    if (next && isActive()) handlers.onMove?.(state(next), next)
+  }
+
   // generation gate only — don't require pointerId match. Some browsers/devices
   // retarget or renumber ids between down/move when switching controls quickly,
   // which left sliders looking "stuck" after the initial click jump.
   const isActive = () => generation === dragGeneration && !ended
   const cleanup = () => {
+    if (moveRaf) {
+      win?.cancelAnimationFrame(moveRaf)
+      moveRaf = 0
+    }
+    pendingMove = null
     doc.removeEventListener('pointermove', onMove, true)
     doc.removeEventListener('pointerup', onUp, true)
     doc.removeEventListener('pointercancel', onUp, true)
@@ -499,7 +516,15 @@ export function startDrag(ev: PointerEvent, handlers: DragHandlers): void {
       return
     }
     lastEvent = e
-    handlers.onMove?.(state(e), e)
+    if (!handlers.onMove) return
+    // coalesce high-rate pointer streams (120Hz trackpads / high-Hz mice) to
+    // once per animation frame so drags never over-run the page's render loop
+    if (e.isTrusted && win?.requestAnimationFrame) {
+      pendingMove = e
+      if (!moveRaf) moveRaf = win.requestAnimationFrame(flushMove)
+      return
+    }
+    handlers.onMove(state(e), e)
   }
   const onUp = (e: PointerEvent) => {
     if (!isActive()) return

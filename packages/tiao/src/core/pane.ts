@@ -13,6 +13,7 @@ import {
 } from './blade'
 import { installCaret } from './controls/caret'
 import { ensureBuiltins } from './controls/index'
+import { invalidateSliderStyles } from './controls/slider'
 import {
   closeDock,
   type DockHost,
@@ -210,7 +211,7 @@ const DEFAULT_ACCENT = '#facc15'
 const DEFAULT_GLASS = true
 
 /** inline styles a floating pane owns; parked and restored around docking */
-const FREE_PROPS = ['left', 'top', 'right', 'bottom', 'transform', 'width', 'z-index']
+const FREE_PROPS = ['left', 'top', 'right', 'bottom', 'transform', 'translate', 'width', 'z-index']
 
 /** edge-resize bounds */
 const MIN_WIDTH = 200
@@ -585,6 +586,7 @@ function applyFont(doc: Document, font: PaneFont): void {
   const root = doc.documentElement
   if (font === 'system') delete root.dataset['tiaoFont']
   else root.dataset['tiaoFont'] = font
+  invalidateSliderStyles()
   if (font === 'geist') void loadGeist(doc)
 }
 
@@ -605,6 +607,7 @@ function applyMode(doc: Document, mode: PaneMode): void {
   const root = doc.documentElement
   if (mode === 'default') delete root.dataset['tiaoMode']
   else root.dataset['tiaoMode'] = mode
+  invalidateSliderStyles()
   fullWidthOf(doc).set(mode === 'full-width')
 }
 
@@ -633,6 +636,9 @@ function trackedOf(space: Namespace): Pane[] {
 const valuesPending = new WeakSet<Namespace>()
 
 function scheduleValueSync(space: Namespace): void {
+  if (!notches.has(space) && !(isDefault(space) && mobileWatches.get(space.document)?.controls)) {
+    return
+  }
   if (valuesPending.has(space)) return
   valuesPending.add(space)
   queueMicrotask(() => {
@@ -784,7 +790,7 @@ function packAnchored(space: Namespace, only?: Anchor | ReadonlySet<Anchor>): vo
       if (list) list.push(p)
       else groups.set(anchor, [p])
     }
-    const viewH = spaceSize(space).height
+    const box = spaceSize(space)
     // every size is read before any pane moves, so layout is computed once
     // rather than once per pane
     const sized: { anchor: Anchor; list: Pane[]; sizes: PaneBox[] }[] = []
@@ -793,7 +799,7 @@ function packAnchored(space: Namespace, only?: Anchor | ReadonlySet<Anchor>): vo
       list.sort((a, b) => a.order - b.order)
       sized.push({ anchor, list, sizes: list.map(measurePane) })
     }
-    for (const { anchor, list, sizes } of sized) layoutAnchorGroup(anchor, list, sizes, viewH)
+    for (const { anchor, list, sizes } of sized) layoutAnchorGroup(anchor, list, sizes, box)
   } finally {
     packing = false
   }
@@ -812,19 +818,19 @@ function measurePane(p: Pane): PaneBox {
   return { width: p.element.offsetWidth, height: p.element.offsetHeight }
 }
 
-function layoutAnchorGroup(anchor: Anchor, list: Pane[], sizes: PaneBox[], viewH: number): void {
+function layoutAnchorGroup(anchor: Anchor, list: Pane[], sizes: PaneBox[], box: PaneBox): void {
   if (packStack(anchor) === 'mid') {
     const total =
       sizes.reduce((sum, s) => sum + s.height, 0) + PACK_GAP * Math.max(0, list.length - 1)
     let y = -total / 2
     for (let i = 0; i < list.length; i++) {
-      list[i]!.placePacked(y, 0, sizes[i]!)
+      list[i]!.placePacked(y, 0, sizes[i]!, box)
       y += sizes[i]!.height + PACK_GAP
     }
     return
   }
   const wrap = packWrap(anchor)
-  const limit = Math.max(0, viewH - 2 * PACK_GAP)
+  const limit = Math.max(0, box.height - 2 * PACK_GAP)
   let stack = 0
   let column = 0
   let colWidth = 0
@@ -835,7 +841,7 @@ function layoutAnchorGroup(anchor: Anchor, list: Pane[], sizes: PaneBox[], viewH
       stack = 0
       colWidth = 0
     }
-    list[i]!.placePacked(stack, column, size)
+    list[i]!.placePacked(stack, column, size, box)
     stack += size.height + PACK_GAP
     colWidth = Math.max(colWidth, size.width)
   }
@@ -2091,6 +2097,7 @@ export class Pane extends Container {
   set size(v: PaneSize) {
     this.element.classList.remove('tiao-size-s', 'tiao-size-l')
     if (v !== 'm') this.element.classList.add(`tiao-size-${v}`)
+    invalidateSliderStyles()
   }
 
   get theme(): PaneTheme {
@@ -2157,6 +2164,7 @@ export class Pane extends Container {
     for (const [key, val] of Object.entries(theme)) {
       this.element.style.setProperty(key.startsWith('--') ? key : `--tiao-${key}`, val)
     }
+    invalidateSliderStyles()
   }
 
   moveTo(x: number, y: number): void {
@@ -2178,6 +2186,7 @@ export class Pane extends Container {
     s.right = 'auto'
     s.bottom = 'auto'
     s.transform = 'none'
+    if (s.translate) s.translate = ''
     if (prev) packAnchored(this.namespace, prev)
   }
 
@@ -2293,22 +2302,22 @@ export class Pane extends Container {
    * Co-anchored siblings share a column; `_stack` / `_column` come from packAnchored,
    * which also hands over the size it already read so placing doesn't read layout.
    */
-  placePacked(stack: number, column: number, size?: PaneBox): void {
+  placePacked(stack: number, column: number, size?: PaneBox, box?: PaneBox): void {
     this._stack = stack
     this._column = column
-    this.applyAnchor(size)
+    this.applyAnchor(size, box)
   }
 
-  private applyAnchor(size?: PaneBox): void {
+  private applyAnchor(size?: PaneBox, knownBox?: PaneBox): void {
     const anchor = this._anchor
     if (!anchor) return
     const s = this.element.style
     const inset = this.margin
-    const stack = this._stack
-    const col = this._column
+    const stack = Math.round(this._stack)
+    const col = Math.round(this._column)
     // centered axes are solved in whole pixels: translate(-50%) puts an odd
     // size on a half pixel, which blurs every icon on 1x displays
-    const box = spaceSize(this.namespace)
+    const box = knownBox ?? spaceSize(this.namespace)
     const centerX = () => {
       const width = size?.width ?? this.element.offsetWidth
       return `${Math.round((box.width - width) / 2)}px`
@@ -2324,53 +2333,72 @@ export class Pane extends Container {
     let nextRight = 'auto'
     let nextTop = 'auto'
     let nextBottom = 'auto'
+    let tx = 0
+    let ty = 0
+    // Packed siblings keep their anchor inset fixed and shift via `translate`
+    // (compositor-only, integer px) so resizing one pane never triggers layout
+    // on co-anchored siblings.
     switch (anchor) {
       case 'top-left':
-        nextTop = `${inset + stack}px`
-        nextLeft = `${inset + col}px`
+        nextTop = `${inset}px`
+        nextLeft = `${inset}px`
+        tx = col
+        ty = stack
         break
       case 'top-center':
-        nextTop = `${inset + stack}px`
+        nextTop = `${inset}px`
         nextLeft = centerX()
+        ty = stack
         break
       case 'top-right':
-        nextTop = `${inset + stack}px`
-        nextRight = `${inset + col}px`
+        nextTop = `${inset}px`
+        nextRight = `${inset}px`
+        tx = -col
+        ty = stack
         break
       case 'left-center':
-        nextLeft = `${inset + col}px`
+        nextLeft = `${inset}px`
         nextTop = centerY()
+        tx = col
         break
       case 'center':
         nextLeft = centerX()
         nextTop = centerY()
         break
       case 'right-center':
-        nextRight = `${inset + col}px`
+        nextRight = `${inset}px`
         nextTop = centerY()
+        tx = -col
         break
       case 'bottom-left':
-        nextBottom = `${inset + stack}px`
-        nextLeft = `${inset + col}px`
+        nextBottom = `${inset}px`
+        nextLeft = `${inset}px`
+        tx = col
+        ty = -stack
         break
       case 'bottom-center':
-        nextBottom = `${inset + stack}px`
+        nextBottom = `${inset}px`
         nextLeft = centerX()
+        ty = -stack
         break
       case 'bottom-right':
-        nextBottom = `${inset + stack}px`
-        nextRight = `${inset + col}px`
+        nextBottom = `${inset}px`
+        nextRight = `${inset}px`
+        tx = -col
+        ty = -stack
         break
       default: {
         const _exhaustive: never = anchor
         void _exhaustive
       }
     }
+    const nextTranslate = tx !== 0 || ty !== 0 ? `${tx}px ${ty}px` : ''
     if (s.left !== nextLeft) s.left = nextLeft
     if (s.right !== nextRight) s.right = nextRight
     if (s.top !== nextTop) s.top = nextTop
     if (s.bottom !== nextBottom) s.bottom = nextBottom
     if (s.transform !== 'none') s.transform = 'none'
+    if (s.translate !== nextTranslate) s.translate = nextTranslate
   }
 
   private applyDraggable(): void {

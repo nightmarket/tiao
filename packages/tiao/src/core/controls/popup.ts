@@ -11,6 +11,7 @@ export function createPopup(
   anchor: HTMLElement,
   popup: HTMLElement,
   onDispose: (fn: () => void) => void,
+  onClose?: () => void,
 ): { toggle: () => void; close: () => void; isOpen: () => boolean } {
   let open = false
   popup.classList.add('tiao-popup')
@@ -70,6 +71,7 @@ export function createPopup(
     doc.removeEventListener('keydown', onKeyDown)
     stopScrollWatch?.()
     stopScrollWatch = null
+    onClose?.()
   }
 
   onDispose(() => {

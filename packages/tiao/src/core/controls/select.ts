@@ -27,7 +27,13 @@ export function createSelectMenu(
 ): SelectMenu {
   const wrap = h('div', 'tiao-select-wrap', select, icon('chevron'))
   const menu = h('div', 'tiao-select-menu')
-  const popup = createPopup(wrap, menu, onDispose)
+  let pointerOpened = false
+  const popup = createPopup(wrap, menu, onDispose, () => {
+    select.classList.remove('tiao-pointer-focus')
+    if (!pointerOpened) return
+    pointerOpened = false
+    if (select.ownerDocument.activeElement === select) select.blur()
+  })
 
   let buttons: HTMLButtonElement[] = []
   let highlighted = -1
@@ -76,13 +82,47 @@ export function createSelectMenu(
   const onMenuMouseDown = (e: MouseEvent) => e.preventDefault()
   menu.addEventListener('mousedown', onMenuMouseDown)
 
+  // capture wheel events inside the open list so scroll never chains to the page
+  // (or window listeners like Lenis) even on short lists or at top/bottom bounds
+  const onMenuWheel = (e: WheelEvent) => {
+    e.stopPropagation()
+    const maxScroll = menu.scrollHeight - menu.clientHeight
+    if (
+      maxScroll <= 0 ||
+      (e.deltaY < 0 && menu.scrollTop <= 0) ||
+      (e.deltaY > 0 && menu.scrollTop >= maxScroll - 1) ||
+      (e.deltaY === 0 && e.deltaX !== 0)
+    ) {
+      e.preventDefault()
+    }
+  }
+  menu.addEventListener('wheel', onMenuWheel, { passive: false })
+
+  // scrolling on a pinned dropdown trigger while its menu is open drives the list
+  // instead of scrolling the page underneath
+  const onWrapWheel = (e: WheelEvent) => {
+    if (!popup.isOpen() || !wrap.closest('.tiao-pin')) return
+    e.stopPropagation()
+    e.preventDefault()
+    menu.scrollTop += e.deltaY
+  }
+  wrap.addEventListener('wheel', onWrapWheel, { passive: false })
+
+  const onBlur = () => select.classList.remove('tiao-pointer-focus')
+  select.addEventListener('blur', onBlur)
+
   const onMouseDown = (e: MouseEvent) => {
     if (e.button !== 0) return
     // suppress the native picker; focus manually since preventDefault skips it
     e.preventDefault()
+    if (popup.isOpen()) {
+      popup.close()
+      return
+    }
+    pointerOpened = true
+    select.classList.add('tiao-pointer-focus')
     select.focus({ preventScroll: true })
-    if (popup.isOpen()) popup.close()
-    else open()
+    open()
   }
   select.addEventListener('mousedown', onMouseDown)
 
@@ -129,7 +169,10 @@ export function createSelectMenu(
   onDispose(() => {
     select.removeEventListener('mousedown', onMouseDown)
     select.removeEventListener('keydown', onKeyDown)
+    select.removeEventListener('blur', onBlur)
     menu.removeEventListener('mousedown', onMenuMouseDown)
+    menu.removeEventListener('wheel', onMenuWheel)
+    wrap.removeEventListener('wheel', onWrapWheel)
   })
 
   return { wrap, open, close: popup.close }

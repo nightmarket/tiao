@@ -19,13 +19,25 @@ export const SPRINGS = {
   dodge: [0.2, 0],
 } as const
 
+/** Trim trailing <1% asymptotic tail on zero-bounce springs so layout transitions don't linger sub-pixel. */
+function springCss(duration: number, bounce: number): string {
+  const raw = spring(duration, bounce).toString()
+  if (bounce !== 0) return raw
+  const match = /^(\d+)ms linear\(([^)]+)\)$/.exec(raw)
+  if (!match) return raw
+  const ms = Number(match[1])
+  const pts = match[2]!.split(',').map((s) => Number(s.trim()))
+  const cut = pts.findIndex((v) => v >= 0.99)
+  if (cut <= 0 || cut >= pts.length - 1) return raw
+  const trimmed = [...pts.slice(0, cut), 1]
+  const nextMs = Math.round((ms * cut) / (pts.length - 1))
+  return `${nextMs}ms linear(${trimmed.join(', ')})`
+}
+
 let springsCss: string | null = null
 function getSpringsCss(): string {
   springsCss ??= `:root { ${Object.entries(SPRINGS)
-    .map(
-      ([name, [duration, bounce]]) =>
-        `--tiao-spring-${name}: ${spring(duration, bounce).toString()};`,
-    )
+    .map(([name, [duration, bounce]]) => `--tiao-spring-${name}: ${springCss(duration, bounce)};`)
     .join(' ')} }`
   return springsCss
 }

@@ -4,20 +4,95 @@ import { h, setEwCursor, setRowActive, startDrag } from '../dom'
 import { SPRINGS } from '../styles'
 import { arrowKeyStep, clamp, mapRange } from '../util'
 
-/** Track + fill + handle overlay. Fill range is `--tiao-fill-start/end` on the track. */
-export function createSliderTrack(): HTMLElement {
-  return h('div', 'tiao-slider', h('div', 'tiao-slider-fill'), h('div', 'tiao-slider-handles'))
+interface TrackState {
+  startPct: number
+  endPct: number
+  width: number
+  inset: number
+  size: number
+  fill: HTMLElement | null
+  handles: HTMLElement | null
+  measured: boolean
+  lastStartX: number
+  lastEndX: number
 }
 
-const fillRange = new WeakMap<HTMLElement, [number, number]>()
+const trackStates = new WeakMap<HTMLElement, TrackState>()
 
-/** Percent span of the filled band; handlebars clamp against these in CSS. */
+/** Track + fill + handle overlay. Fill range is `--tiao-fill-start/end` on the track. */
+export function createSliderTrack(): HTMLElement {
+  const fill = h('div', 'tiao-slider-fill')
+  const handles = h('div', 'tiao-slider-handles')
+  const track = h('div', 'tiao-slider', fill, handles)
+  trackStates.set(track, {
+    startPct: NaN,
+    endPct: NaN,
+    width: 0,
+    inset: 5,
+    size: 2,
+    fill,
+    handles,
+    measured: false,
+    lastStartX: NaN,
+    lastEndX: NaN,
+  })
+  return track
+}
+
+function syncHandles(state: TrackState): void {
+  const { handles, width: w, inset, size, startPct, endPct } = state
+  if (!handles || w <= 0 || Number.isNaN(endPct)) return
+  const maxBar = Math.max(inset, w - inset - size)
+  const endX = clamp((endPct / 100) * w - inset - size, inset, maxBar)
+  const startX = clamp((startPct / 100) * w + inset, inset, maxBar)
+  if (!state.measured) {
+    state.measured = true
+    handles.classList.add('tiao-measured')
+  }
+  if (endX !== state.lastEndX) {
+    state.lastEndX = endX
+    handles.style.setProperty('--tiao-handle-end-x', `${endX}px`)
+  }
+  if (startX !== state.lastStartX) {
+    state.lastStartX = startX
+    handles.style.setProperty('--tiao-handle-start-x', `${startX}px`)
+  }
+}
+
+/** Percent span of the filled band; fill clips and handlebars transform against these. */
 export function setSliderFillRange(track: HTMLElement, startPct: number, endPct: number): void {
-  const prev = fillRange.get(track)
-  if (prev && prev[0] === startPct && prev[1] === endPct) return
-  fillRange.set(track, [startPct, endPct])
-  track.style.setProperty('--tiao-fill-start', `${startPct}%`)
-  track.style.setProperty('--tiao-fill-end', `${endPct}%`)
+  let state = trackStates.get(track)
+  if (!state) {
+    state = {
+      startPct: NaN,
+      endPct: NaN,
+      width: 0,
+      inset: 5,
+      size: 2,
+      fill: track.querySelector('.tiao-slider-fill'),
+      handles: track.querySelector('.tiao-slider-handles'),
+      measured: false,
+      lastStartX: NaN,
+      lastEndX: NaN,
+    }
+    trackStates.set(track, state)
+  }
+  if (state.startPct === startPct && state.endPct === endPct) return
+  state.startPct = startPct
+  state.endPct = endPct
+  const start = `${startPct}%`
+  const end = `${endPct}%`
+  track.style.setProperty('--tiao-fill-start', start)
+  track.style.setProperty('--tiao-fill-end', end)
+  if (state.fill) {
+    state.fill.style.clipPath = `inset(0 ${100 - endPct}% 0 ${start} round var(--tiao-fill-radius, var(--tiao-radius-sm)))`
+  }
+  if (state.width > 0) {
+    syncHandles(state)
+  } else if (state.handles) {
+    state.handles.style.setProperty('--tiao-fallback-start', start)
+    state.handles.style.setProperty('--tiao-fallback-end', end)
+  }
 }
 
 /** space kept between a handlebar and the readout digits beside it */
@@ -85,18 +160,20 @@ const NO_DODGE = { dodged: false, shift: 0 }
  */
 const digitWidths = new Map<string, number>()
 
-function digitWidth(doc: Document, cs: CSSStyleDeclaration): number {
+function digitWidth(doc: Document, cs: CSSStyleDeclaration, host: Element): number {
   const key = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily} ${cs.fontVariationSettings} ${cs.letterSpacing}`
   const cached = digitWidths.get(key)
   if (cached !== undefined) return cached
   // a DOM probe rather than canvas, which can't apply the variation axes a
-  // face like ABC Areal Mono relies on
+  // face like ABC Areal Mono relies on; mount inside the pane so it never
+  // mutates document.body
   const probe = doc.createElement('span')
   probe.textContent = '0000000000'
   const ps = probe.style
   ps.position = 'absolute'
   ps.visibility = 'hidden'
   ps.whiteSpace = 'pre'
+  ps.pointerEvents = 'none'
   ps.fontStyle = cs.fontStyle
   ps.fontWeight = cs.fontWeight
   ps.fontSize = cs.fontSize
@@ -104,27 +181,96 @@ function digitWidth(doc: Document, cs: CSSStyleDeclaration): number {
   ps.fontVariationSettings = cs.fontVariationSettings
   ps.fontVariantNumeric = cs.fontVariantNumeric
   ps.letterSpacing = cs.letterSpacing
-  doc.body.append(probe)
+  ;(host.closest('.tiao-pane') ?? doc.body).append(probe)
   const width = probe.getBoundingClientRect().width / 10
   probe.remove()
   if (width > 0) digitWidths.set(key, width)
   return width
 }
 
-/** one observer for every slider track, each with a readout or two; entries carry the width, so no layout reads */
-const trackWidthListeners = new WeakMap<Element, Set<(width: number) => void>>()
-let trackObserver: ResizeObserver | null | undefined
+/**
+ * Shared style metrics per pane (handle inset/size, readout padding, digit width).
+ * Every slider in a pane shares these, so opening a folder with 15 sliders calls
+ * getComputedStyle once instead of 30 times, and hovering never forces a read.
+ */
+interface PaneSliderStyle {
+  version: number
+  handleInset: number
+  handleSize: number
+  inputPadEnd?: number
+  inputPadStart?: number
+  digitAdvance?: number
+}
 
-function observeTrackWidth(track: HTMLElement, onWidth: (width: number) => void): () => void {
-  if (trackObserver === undefined) {
-    trackObserver =
-      typeof ResizeObserver === 'undefined'
-        ? null
-        : new ResizeObserver((entries) => {
-            for (const e of entries) {
-              for (const fn of trackWidthListeners.get(e.target) ?? []) fn(e.contentRect.width)
+let sliderStyleVersion = 0
+const paneSliderStyles = new WeakMap<Element, PaneSliderStyle>()
+
+/** Drop cached slider style metrics after font, size, mode, or theme changes. */
+export function invalidateSliderStyles(): void {
+  sliderStyleVersion++
+}
+
+function getPaneStyle(track: HTMLElement): PaneSliderStyle | null {
+  const win = track.ownerDocument.defaultView
+  if (!win) return null
+  const scope = track.closest('.tiao-pane') ?? track
+  let cached = paneSliderStyles.get(scope)
+  if (!cached || cached.version !== sliderStyleVersion) {
+    const trackCs = win.getComputedStyle(track)
+    cached = {
+      version: sliderStyleVersion,
+      handleInset: Number.parseFloat(trackCs.getPropertyValue('--tiao-handle-inset')) || 0,
+      handleSize: Number.parseFloat(trackCs.getPropertyValue('--tiao-handle-size')) || 0,
+    }
+    paneSliderStyles.set(scope, cached)
+  }
+  return cached
+}
+
+interface TrackWidthListener {
+  prepare(width: number): void
+  commit(): void
+}
+
+/**
+ * One observer for every slider track. Runs in two passes (all style/layout
+ * reads before any inline writes) so opening a folder full of sliders never
+ * interleaves reads and writes into N forced style recalcs.
+ */
+const trackWidthListeners = new WeakMap<Element, Set<TrackWidthListener>>()
+let trackObserver: ResizeObserver | null = null
+
+function observeTrackWidth(track: HTMLElement, listener: TrackWidthListener): () => void {
+  if (!trackObserver && typeof ResizeObserver !== 'undefined') {
+    trackObserver = new ResizeObserver((entries) => {
+      const pending: TrackWidthListener[] = []
+      const tracks: TrackState[] = []
+      // pass 1: reads only
+      for (const e of entries) {
+        const width = e.contentRect.width
+        const state = trackStates.get(e.target as HTMLElement)
+        if (state) {
+          state.width = width
+          if (width > 0) {
+            const ps = getPaneStyle(e.target as HTMLElement)
+            if (ps) {
+              state.inset = ps.handleInset
+              state.size = ps.handleSize
             }
-          })
+            tracks.push(state)
+          }
+        }
+        const set = trackWidthListeners.get(e.target)
+        if (!set) continue
+        for (const fn of set) {
+          fn.prepare(width)
+          pending.push(fn)
+        }
+      }
+      // pass 2: writes only
+      for (const state of tracks) syncHandles(state)
+      for (const fn of pending) fn.commit()
+    })
   }
   const observer = trackObserver
   if (!observer) return () => {}
@@ -134,9 +280,9 @@ function observeTrackWidth(track: HTMLElement, onWidth: (width: number) => void)
     trackWidthListeners.set(track, listeners)
     observer.observe(track)
   }
-  listeners.add(onWidth)
+  listeners.add(listener)
   return () => {
-    listeners.delete(onWidth)
+    listeners.delete(listener)
     if (listeners.size) return
     observer.unobserve(track)
     trackWidthListeners.delete(track)
@@ -146,13 +292,12 @@ function observeTrackWidth(track: HTMLElement, onWidth: (width: number) => void)
 /**
  * Keep a fill slider's readout clear of its handlebar (see readoutOffset). The
  * track width comes from a shared ResizeObserver and the rest of the geometry
- * from computed style, re-read when the pointer comes over the control (a
- * theme or font may have changed), so each value change costs a multiply and
- * a custom property write (`--tiao-readout-shift`, which styles.css turns into
- * a translate). Returns the per-render update, fed the handle's fill percentage.
+ * from a per-pane style cache, so each value change costs a multiply and a
+ * custom property write (`--tiao-readout-shift`, which styles.css turns into a
+ * translate). Returns the per-render update, fed the handle's fill percentage.
  */
 export function dodgeReadout(opts: {
-  /** control root; hovering it refreshes the cached measurements */
+  /** control root */
   el: HTMLElement
   track: HTMLElement
   /** the absolutely placed element that moves */
@@ -163,9 +308,11 @@ export function dodgeReadout(opts: {
   handle?: 'start' | 'end'
   onDispose(fn: () => void): void
 }): (handlePct: number) => void {
-  const { el, track, readout, text, side, handle } = opts
+  const { track, readout, text, side, handle } = opts
+  const isInput = text instanceof HTMLInputElement
   let trackWidth = 0
   let geo: ReadoutGeometry | null = null
+  let geoVersion = -1
   /** a field's digit width (readouts are monospace, so its text is length × this), or a label's whole width */
   let advance = 0
   let dodged = false
@@ -177,18 +324,32 @@ export function dodgeReadout(opts: {
   const readStyle = (): ReadoutGeometry | null => {
     const win = track.ownerDocument.defaultView
     if (!win) return null
-    const trackCs = win.getComputedStyle(track)
-    const textCs = win.getComputedStyle(text)
-    const padding =
-      Number.parseFloat(side === 'end' ? textCs.paddingRight : textCs.paddingLeft) || 0
-    advance =
-      text instanceof HTMLInputElement
-        ? digitWidth(track.ownerDocument, textCs)
-        : text.getBoundingClientRect().width - padding
+    const ps = getPaneStyle(track)
+    if (!ps) return null
+    let padding: number
+    if (isInput) {
+      const cachedPad = side === 'end' ? ps.inputPadEnd : ps.inputPadStart
+      if (cachedPad !== undefined && ps.digitAdvance !== undefined) {
+        padding = cachedPad
+        advance = ps.digitAdvance
+      } else {
+        const textCs = win.getComputedStyle(text)
+        padding = Number.parseFloat(side === 'end' ? textCs.paddingRight : textCs.paddingLeft) || 0
+        advance = digitWidth(track.ownerDocument, textCs, track)
+        if (side === 'end') ps.inputPadEnd = padding
+        else ps.inputPadStart = padding
+        ps.digitAdvance = advance
+      }
+    } else {
+      const textCs = win.getComputedStyle(text)
+      padding = Number.parseFloat(side === 'end' ? textCs.paddingRight : textCs.paddingLeft) || 0
+      advance = text.getBoundingClientRect().width - padding
+    }
+    geoVersion = sliderStyleVersion
     return {
       trackWidth,
-      handleInset: Number.parseFloat(trackCs.getPropertyValue('--tiao-handle-inset')) || 0,
-      handleSize: Number.parseFloat(trackCs.getPropertyValue('--tiao-handle-size')) || 0,
+      handleInset: ps.handleInset,
+      handleSize: ps.handleSize,
       padding,
     }
   }
@@ -207,35 +368,53 @@ export function dodgeReadout(opts: {
   }
   opts.onDispose(() => hop?.stop())
 
-  const update = (pct: number) => {
+  let pendingShift: number | null = null
+  let pendingHop = 0
+
+  const compute = (pct: number): void => {
     lastPct = pct
     if (!trackWidth) return
-    geo ??= readStyle()
+    if (!geo || geoVersion !== sliderStyleVersion) geo = readStyle()
     if (!geo || !advance) return
     geo.trackWidth = trackWidth
-    const width = text instanceof HTMLInputElement ? text.value.length * advance : advance
+    const width = isInput ? text.value.length * advance : advance
     const next = readoutOffset(geo, pct, width, side, dodged, handle)
     if (next.dodged !== dodged) {
       dodged = next.dodged
-      if (placed) hopBy(shift - next.shift)
+      if (placed) pendingHop = shift - next.shift
     }
     placed = true
     if (next.shift !== shift) {
       shift = next.shift
-      readout.style.setProperty('--tiao-readout-shift', shift ? `${shift}px` : '')
+      pendingShift = shift
     }
   }
 
-  const restyle = () => {
-    geo = null
-    if (lastPct >= 0) update(lastPct)
+  const commit = (): void => {
+    if (pendingHop) {
+      const delta = pendingHop
+      pendingHop = 0
+      hopBy(delta)
+    }
+    if (pendingShift !== null) {
+      const next = pendingShift
+      pendingShift = null
+      readout.style.setProperty('--tiao-readout-shift', next ? `${next}px` : '')
+    }
   }
-  el.addEventListener('pointerenter', restyle)
-  opts.onDispose(() => el.removeEventListener('pointerenter', restyle))
+
+  const update = (pct: number) => {
+    compute(pct)
+    commit()
+  }
+
   opts.onDispose(
-    observeTrackWidth(track, (width) => {
-      trackWidth = width
-      if (lastPct >= 0) update(lastPct)
+    observeTrackWidth(track, {
+      prepare(width) {
+        trackWidth = width
+        if (lastPct >= 0) compute(lastPct)
+      },
+      commit,
     }),
   )
   return update

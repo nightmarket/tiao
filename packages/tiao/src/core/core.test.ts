@@ -1455,8 +1455,10 @@ describe('Pane registry and chrome', () => {
 
     expect(a.element.style.top).toBe('8px')
     expect(a.element.style.right).toBe('8px')
-    expect(b.element.style.top).toBe('216px')
+    expect(a.element.style.translate).toBe('')
+    expect(b.element.style.top).toBe('8px')
     expect(b.element.style.right).toBe('8px')
+    expect(b.element.style.translate).toBe('0px 208px')
 
     a.dispose()
     b.dispose()
@@ -1469,8 +1471,10 @@ describe('Pane registry and chrome', () => {
 
     expect(a.element.style.top).toBe('8px')
     expect(a.element.style.left).toBe('8px')
-    expect(b.element.style.top).toBe('216px')
+    expect(a.element.style.translate).toBe('')
+    expect(b.element.style.top).toBe('8px')
     expect(b.element.style.left).toBe('8px')
+    expect(b.element.style.translate).toBe('0px 208px')
 
     a.dispose()
     b.dispose()
@@ -1524,8 +1528,10 @@ describe('Pane registry and chrome', () => {
 
     expect(a.element.style.top).toBe('8px')
     expect(a.element.style.right).toBe('8px')
+    expect(a.element.style.translate).toBe('')
     expect(b.element.style.top).toBe('8px')
-    expect(b.element.style.right).toBe('296px')
+    expect(b.element.style.right).toBe('8px')
+    expect(b.element.style.translate).toBe('-288px 0px')
 
     a.dispose()
     b.dispose()
@@ -1546,8 +1552,10 @@ describe('Pane registry and chrome', () => {
     dockBtn.click()
     expect(a.element.style.top).toBe('8px')
     expect(a.element.style.right).toBe('8px')
-    expect(b.element.style.top).toBe('216px')
+    expect(a.element.style.translate).toBe('')
+    expect(b.element.style.top).toBe('8px')
     expect(b.element.style.right).toBe('8px')
+    expect(b.element.style.translate).toBe('0px 208px')
 
     a.dispose()
     b.dispose()
@@ -3315,6 +3323,128 @@ describe('Pane registry and chrome', () => {
     pinBtn().click()
     expect(cards()).toHaveLength(0)
     again.dispose()
+  })
+
+  it('pinned dropdown captures wheel scroll and clears pointer focus after picking an option', () => {
+    const params = { city: 'a' }
+    const pane = new Pane()
+    const binding = pane.addBinding(params, 'city', {
+      options: { Alpha: 'a', Beta: 'b', Gamma: 'c' },
+    })
+    binding.pinned = true
+    const card = document.querySelector('.tiao-pins > .tiao-pin') as HTMLElement
+    const select = card.querySelector('.tiao-select') as HTMLSelectElement
+    const wrap = card.querySelector('.tiao-select-wrap') as HTMLElement
+
+    let propagated = 0
+    const onWinWheel = () => propagated++
+    window.addEventListener('wheel', onWinWheel)
+
+    // pointer open marks pointer focus and raises the active card
+    select.dispatchEvent(
+      new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }),
+    )
+    expect(select.classList.contains('tiao-pointer-focus')).toBe(true)
+    expect(card.classList.contains('tiao-pane-active')).toBe(true)
+    const menu = card.querySelector('.tiao-select-menu.tiao-open') as HTMLElement
+    expect(menu).not.toBeNull()
+
+    // short list: wheel on menu prevents default and never reaches window
+    Object.defineProperty(menu, 'scrollHeight', { value: 100, configurable: true })
+    Object.defineProperty(menu, 'clientHeight', { value: 240, configurable: true })
+    const shortWheel = new WheelEvent('wheel', { deltaY: 60, bubbles: true, cancelable: true })
+    menu.dispatchEvent(shortWheel)
+    expect(shortWheel.defaultPrevented).toBe(true)
+    expect(propagated).toBe(0)
+
+    // long list: mid-list scrolls natively without propagating; bounds prevent default
+    Object.defineProperty(menu, 'scrollHeight', { value: 600, configurable: true })
+    Object.defineProperty(menu, 'clientHeight', { value: 240, configurable: true })
+    menu.scrollTop = 0
+    const topWheel = new WheelEvent('wheel', { deltaY: -40, bubbles: true, cancelable: true })
+    menu.dispatchEvent(topWheel)
+    expect(topWheel.defaultPrevented).toBe(true)
+
+    const midWheel = new WheelEvent('wheel', { deltaY: 40, bubbles: true, cancelable: true })
+    menu.dispatchEvent(midWheel)
+    expect(midWheel.defaultPrevented).toBe(false)
+    expect(propagated).toBe(0)
+
+    // scrolling on the pinned trigger while open drives the list without propagating
+    const wrapWheel = new WheelEvent('wheel', { deltaY: 50, bubbles: true, cancelable: true })
+    wrap.dispatchEvent(wrapWheel)
+    expect(wrapWheel.defaultPrevented).toBe(true)
+    expect(menu.scrollTop).toBe(50)
+    expect(propagated).toBe(0)
+
+    // clicking an option commits, closes, blurs, and clears pointer focus
+    ;(menu.querySelectorAll('.tiao-select-option')[1] as HTMLButtonElement).click()
+    expect(params.city).toBe('b')
+    expect(document.activeElement).not.toBe(select)
+    expect(select.classList.contains('tiao-pointer-focus')).toBe(false)
+    expect(card.classList.contains('tiao-pane-active')).toBe(false)
+
+    // keyboard open keeps focus on the select after closing
+    select.focus()
+    select.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    expect(select.classList.contains('tiao-pointer-focus')).toBe(false)
+    select.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(document.activeElement).toBe(select)
+
+    window.removeEventListener('wheel', onWinWheel)
+    pane.dispose()
+  })
+
+  it('positions measured slider handles via transform vars and shares pane style reads', () => {
+    const callbacks: ResizeObserverCallback[] = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          callbacks.push(callback)
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+    const params = { a: 0.5, b: 0.25, c: 0.75 }
+    const pane = new Pane()
+    const styleSpy = vi.spyOn(window, 'getComputedStyle')
+    try {
+      const a = pane.addBinding(params, 'a', { min: 0, max: 1 })
+      const b = pane.addBinding(params, 'b', { min: 0, max: 1 })
+      const c = pane.addBinding(params, 'c', { min: 0, max: 1 })
+      const tracks = [a, b, c].map((x) => x.element.querySelector('.tiao-slider') as HTMLElement)
+      const contentRect = { width: 100, height: 16 } as DOMRectReadOnly
+
+      // fire the track observer once for all three sliders together
+      for (const cb of callbacks) {
+        cb(
+          tracks.map((target) => ({
+            target,
+            contentRect,
+            borderBoxSize: [],
+            contentBoxSize: [],
+            devicePixelContentBoxSize: [],
+          })),
+          {} as ResizeObserver,
+        )
+      }
+
+      const trackStyleReads = styleSpy.mock.calls.filter(([el]) =>
+        el.classList.contains('tiao-slider'),
+      ).length
+      expect(trackStyleReads).toBe(1)
+
+      const handles = tracks[0]!.querySelector('.tiao-slider-handles') as HTMLElement
+      expect(handles.classList.contains('tiao-measured')).toBe(true)
+      expect(handles.style.getPropertyValue('--tiao-handle-end-x')).not.toBe('')
+    } finally {
+      pane.dispose()
+      styleSpy.mockRestore()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('menu "Mode" sets how every pane draws its rows: default, minimal, or full width', () => {

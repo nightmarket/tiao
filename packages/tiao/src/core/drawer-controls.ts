@@ -71,7 +71,11 @@ export function createDrawerControls(host: DrawerControlsHost): DrawerControls {
     const row = h('div', 'tiao-drawer-controls', toggleBtn, undoBtn, redoBtn, resetBtn)
     return { row, toggleBtn, undoBtn, redoBtn, resetBtn }
   })
-  row.dataset.tiaoCorner = store.get().corner ?? 'bottom-right'
+  const applyCorner = (corner: DrawerCorner) => {
+    row.dataset.tiaoCorner = corner
+    doc.documentElement.toggleAttribute('data-tiao-drawer-bottom', corner.startsWith('bottom'))
+  }
+  applyCorner(store.get().corner ?? 'bottom-right')
 
   let open = false
   const setOpen = (next: boolean) => {
@@ -108,7 +112,7 @@ export function createDrawerControls(host: DrawerControlsHost): DrawerControls {
   const snapTo = (corner: DrawerCorner) => {
     const from = toggleBtn.getBoundingClientRect()
     row.style.removeProperty('transform')
-    row.dataset.tiaoCorner = corner
+    applyCorner(corner)
     store.patch({ corner })
     if (doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
     const to = toggleBtn.getBoundingClientRect()
@@ -166,6 +170,7 @@ export function createDrawerControls(host: DrawerControlsHost): DrawerControls {
       resetBtn.removeEventListener('click', onReset)
       for (const type of PRESS_EVENTS) row.removeEventListener(type, contain)
       doc.removeEventListener('keydown', onKey)
+      doc.documentElement.removeAttribute('data-tiao-drawer-bottom')
       row.remove()
     },
   }

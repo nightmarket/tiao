@@ -69,9 +69,8 @@ export function createOverlayTooltip(overlay: HTMLElement): {
   return {
     place(originX, originY, clientX, clientY, text) {
       el.style.visibility = 'visible'
-      el.style.left = `${clientX - originX}px`
-      el.style.top = `${clientY - originY}px`
-      el.textContent = text
+      el.style.transform = `translate3d(${clientX - originX}px, ${clientY - originY}px, 0) translate(-50%, calc(-100% - 10px))`
+      if (el.textContent !== text) el.textContent = text
     },
     hide() {
       el.style.visibility = 'hidden'
@@ -169,7 +168,7 @@ export function createScrubber(
     const adx = clamp(-aox, -4, 4)
     guideHead.setAttribute('d', `M ${aox + adx},0 L${aox},4 L${aox + adx},8 M ${dx},-1 L${dx},9`)
     guideBody.setAttribute('d', `M 0,4 L${dx},4`)
-    tooltip.style.left = `${dx}px`
+    tooltip.style.transform = `translate3d(${dx}px, 0, 0) translate(-50%, calc(-100% - 10px))`
   }
 
   const constrain = (v: number): number => {

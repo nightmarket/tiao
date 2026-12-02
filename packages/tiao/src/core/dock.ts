@@ -229,7 +229,10 @@ export function closeDock(scope: Namespace): void {
     host.style.removeProperty(prop)
   }
   host.classList.remove('tiao-docked')
-  if (!scope.root) restorePadding(scope.document, entry)
+  if (!scope.root) {
+    scope.document.documentElement.removeAttribute('data-tiao-drawer-open')
+    restorePadding(scope.document, entry)
+  }
 }
 
 /** Hide the sidebar (and its page offset) without losing the docked state. */
@@ -255,6 +258,7 @@ export function setDockDrawer(scope: Namespace, drawer: boolean): void {
   root.classList.toggle('tiao-dock-drawer', drawer)
   root.classList.remove('tiao-open')
   root.toggleAttribute('inert', drawer)
+  if (!scope.root) scope.document.documentElement.removeAttribute('data-tiao-drawer-open')
   if (drawer) {
     root.id = DRAWER_ID
     root.setAttribute('role', 'region')
@@ -272,6 +276,7 @@ export function setDrawerOpen(scope: Namespace, open: boolean): void {
   entry.open = open
   entry.root.classList.toggle('tiao-open', open)
   entry.root.toggleAttribute('inert', !open)
+  if (!scope.root) scope.document.documentElement.toggleAttribute('data-tiao-drawer-open', open)
   applyLayout(scope, entry)
 }
 
