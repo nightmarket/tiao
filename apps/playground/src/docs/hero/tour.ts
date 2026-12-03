@@ -37,6 +37,8 @@ export interface SunriseTour {
     /** degrees the cursor turns it to */
     to: number
   }
+  /** ms to wait before showing the cursor (default ENTER_MS) */
+  enterMs?: number
   /** played to the end, or handed over to the visitor */
   onDone(): void
 }
@@ -233,7 +235,7 @@ export function startSunriseTour(tour: SunriseTour): () => void {
   }
 
   const play = async () => {
-    await wait(ENTER_MS)
+    await wait(tour.enterMs ?? ENTER_MS)
     if (!tour.reachable()) {
       await run(rise(RISE_S))
       return

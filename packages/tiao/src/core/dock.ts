@@ -62,6 +62,10 @@ export function writeDockState(scope: Namespace, patch: DockState): void {
   storeFor(scope).patch(patch)
 }
 
+export function clearDockState(scope: Namespace): void {
+  storeFor(scope).clear()
+}
+
 /** the sidebar element and the body its panes stack into */
 export interface DockShell {
   root: HTMLElement

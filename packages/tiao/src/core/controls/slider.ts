@@ -420,6 +420,79 @@ export function dodgeReadout(opts: {
   return update
 }
 
+/**
+ * Toggle `.tiao-slider-label-overlap` on `el` whenever the handlebar overlaps
+ * a steady left-aligned label (featured cards and full-width mode sliders).
+ * Reuses the shared track ResizeObserver and per-pane style cache.
+ */
+export function trackLabelOverlap(opts: {
+  el: HTMLElement
+  track: HTMLElement
+  label: HTMLElement
+  onDispose(fn: () => void): void
+}): (handlePct: number) => void {
+  const { el, track, label } = opts
+  let trackWidth = 0
+  let labelStart = 0
+  let labelEnd = 0
+  let inset = 0
+  let size = 0
+  let styleVersion = -1
+  let lastPct = -1
+  let overlapping = false
+  let pending: boolean | null = null
+
+  const measure = (): boolean => {
+    const win = track.ownerDocument.defaultView
+    if (!win) return false
+    const ps = getPaneStyle(track)
+    if (!ps) return false
+    const cs = win.getComputedStyle(label)
+    labelStart = Number.parseFloat(cs.paddingLeft) || 0
+    labelEnd = label.getBoundingClientRect().width
+    inset = ps.handleInset
+    size = ps.handleSize
+    styleVersion = sliderStyleVersion
+    return labelEnd > labelStart
+  }
+
+  const compute = (pct: number): void => {
+    lastPct = pct
+    if (!trackWidth) return
+    if (styleVersion !== sliderStyleVersion && !measure()) return
+    const maxBar = Math.max(inset, trackWidth - inset - size)
+    const bar = clamp((pct / 100) * trackWidth - inset - size, inset, maxBar)
+    const next = bar + size > labelStart - 1 && bar < labelEnd + 2
+    if (next !== overlapping) {
+      overlapping = next
+      pending = next
+    }
+  }
+
+  const commit = (): void => {
+    if (pending === null) return
+    const next = pending
+    pending = null
+    el.classList.toggle('tiao-slider-label-overlap', next)
+  }
+
+  opts.onDispose(
+    observeTrackWidth(track, {
+      prepare(width) {
+        trackWidth = width
+        styleVersion = -1
+        if (lastPct >= 0) compute(lastPct)
+      },
+      commit,
+    }),
+  )
+
+  return (pct: number) => {
+    compute(pct)
+    commit()
+  }
+}
+
 export interface SliderTrackHandlers {
   /** apply a pointer position mapped (unclamped) into [min, max] */
   apply(raw: number, last: boolean): void

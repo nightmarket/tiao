@@ -1,4 +1,4 @@
-import { adoptTokens, h, pinIcon, rotateCcwIcon, withDocument } from './dom'
+import { adoptTokens, gearIcon, h, pinIcon, rotateCcwIcon, withDocument } from './dom'
 import { tooltip } from './tooltip'
 import { clamp } from './util'
 
@@ -33,8 +33,14 @@ export interface RowTarget {
 /** where the toolbar sits beside the row: level with its middle, or with its top */
 export type RowToolbarAlign = 'center' | 'top'
 
+export interface RowToolbarOptions {
+  align?: RowToolbarAlign
+  /** when set (featured cards), adds a gear button that opens the featured settings popover */
+  onSettings?: (row: HTMLElement) => void
+}
+
 interface RowToolbar {
-  open(target: RowTarget, row: HTMLElement, align: RowToolbarAlign): void
+  open(target: RowTarget, row: HTMLElement, options: RowToolbarOptions): void
   close(): void
 }
 
@@ -42,18 +48,25 @@ interface RowToolbar {
 const toolbars = new WeakMap<Document, RowToolbar>()
 
 function createRowToolbar(doc: Document): RowToolbar {
-  const { el, pinBtn, resetBtn } = withDocument(doc, () => {
+  const { el, pinBtn, resetBtn, settingsBtn } = withDocument(doc, () => {
     const pinBtn = h('button', 'tiao-row-toolbar-btn tiao-row-toolbar-pin', pinIcon())
     pinBtn.type = 'button'
     const resetBtn = h('button', 'tiao-row-toolbar-btn tiao-row-toolbar-reset', rotateCcwIcon())
     resetBtn.type = 'button'
     resetBtn.setAttribute('aria-label', 'Reset to default')
-    const el = h('div', 'tiao-row-toolbar', pinBtn, resetBtn)
+    const settingsBtn = h('button', 'tiao-row-toolbar-btn tiao-row-toolbar-settings', gearIcon())
+    settingsBtn.type = 'button'
+    settingsBtn.setAttribute('aria-label', 'Featured settings')
+    const el = h('div', 'tiao-row-toolbar', pinBtn, resetBtn, settingsBtn)
     el.setAttribute('role', 'toolbar')
     el.setAttribute('aria-label', 'Row actions')
-    return { el, pinBtn, resetBtn }
+    return { el, pinBtn, resetBtn, settingsBtn }
   })
-  let current: { target: RowTarget; row: HTMLElement } | null = null
+  let current: {
+    target: RowTarget
+    row: HTMLElement
+    onSettings?: (row: HTMLElement) => void
+  } | null = null
   const pinLabel = () => (current?.target.pinned ? 'Unpin' : 'Pin')
 
   const onOutside = (e: PointerEvent) => {
@@ -76,7 +89,7 @@ function createRowToolbar(doc: Document): RowToolbar {
     doc.defaultView?.removeEventListener('resize', onMoved)
   }
 
-  function open(target: RowTarget, row: HTMLElement, align: RowToolbarAlign) {
+  function open(target: RowTarget, row: HTMLElement, options: RowToolbarOptions) {
     if (!current) {
       doc.addEventListener('pointerdown', onOutside, true)
       doc.addEventListener('keydown', onKey)
@@ -84,14 +97,19 @@ function createRowToolbar(doc: Document): RowToolbar {
       doc.defaultView?.addEventListener('resize', onMoved)
     }
     current?.row.classList.remove('tiao-row-context')
-    current = { target, row }
+    current = {
+      target,
+      row,
+      ...(options.onSettings ? { onSettings: options.onSettings } : {}),
+    }
     row.classList.add('tiao-row-context')
     adoptTokens(el, row, THEME_TOKENS)
     pinBtn.setAttribute('aria-pressed', String(target.pinned))
     pinBtn.setAttribute('aria-label', pinLabel())
     resetBtn.disabled = !target.overridden
+    settingsBtn.hidden = !options.onSettings
     if (!el.isConnected) doc.body.append(el)
-    place(row, align)
+    place(row, options.align ?? 'center')
   }
 
   // beside the pane (or card); flips left when the right has no room
@@ -120,6 +138,13 @@ function createRowToolbar(doc: Document): RowToolbar {
     close()
   })
   tooltip(resetBtn, () => 'Reset to default')
+  settingsBtn.addEventListener('click', () => {
+    const cb = current?.onSettings
+    const anchor = current?.row
+    close()
+    if (cb && anchor) cb(anchor)
+  })
+  tooltip(settingsBtn, () => 'Featured settings')
 
   return { open, close }
 }
@@ -128,7 +153,7 @@ function createRowToolbar(doc: Document): RowToolbar {
 export function openRowToolbar(
   target: RowTarget,
   row: HTMLElement,
-  align: RowToolbarAlign = 'center',
+  alignOrOptions: RowToolbarAlign | RowToolbarOptions = 'center',
 ): void {
   const doc = row.ownerDocument
   let toolbar = toolbars.get(doc)
@@ -136,7 +161,9 @@ export function openRowToolbar(
     toolbar = createRowToolbar(doc)
     toolbars.set(doc, toolbar)
   }
-  toolbar.open(target, row, align)
+  const options: RowToolbarOptions =
+    typeof alignOrOptions === 'string' ? { align: alignOrOptions } : alignOrOptions
+  toolbar.open(target, row, options)
 }
 
 export function closeRowToolbar(doc: Document): void {

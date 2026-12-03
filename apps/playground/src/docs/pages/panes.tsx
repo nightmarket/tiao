@@ -27,6 +27,7 @@ const SETTINGS: Row[] = [
   ['Style', 'Bouba is soft and round; Kiki is sharp and flat'],
   ['Glass', 'Frosted panes and notch. On by default, and costs a blur per frame'],
   ['Accent', 'Fills, focus rings, and changed dots'],
+  ['Featured', 'Anchor, layout, size, and auto-dim for pinned cards, or unpin them all'],
 ]
 
 const SETTINGS_CODE = `Pane.setFont('system') // 'geist' | 'system' | 'areal'
@@ -70,6 +71,7 @@ const SHORTCUTS: Row[] = [
   ['Enter', 'In search, reveal the row: opens its pane, folder, and tab'],
   ['⌘ Enter', 'In search, pin or unpin the row'],
   ['Right-click a row', 'Pin it, or reset it to its code default'],
+  ['Hold a pinned label', 'Drag to reorder the cards'],
   ['Right-click a title', 'Theme, style, accent, and anchor for that pane'],
 ]
 
@@ -180,6 +182,10 @@ new Pane({ title: 'Inline', container: document.querySelector('#controls') })`}<
         <p>
           Right-click a row to pin it, or set <code>binding.pinned = true</code>. A larger copy sits
           at the bottom of the page, or of its namespace's element, and editing either moves both.
+        </p>
+        <p>
+          Drag the stack by its handle to any of the nine anchors, and long-press a card's label to
+          reorder. Right-click a card and pick the gear for layout, gap, size, and auto-dim.
         </p>
       </Section>
 

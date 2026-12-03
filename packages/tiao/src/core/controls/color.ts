@@ -127,8 +127,8 @@ function createColorView(ctx: PluginContext<unknown>) {
   const OK_C_MAX = 0.4
   const okThumb = h('div', 'tiao-thumb')
   const okCanvas = h('canvas', 'tiao-ok-canvas')
-  okCanvas.width = 156
-  okCanvas.height = 110
+  okCanvas.width = 236
+  okCanvas.height = 128
   const okArea = h('div', 'tiao-color-ok', okCanvas, okThumb)
   const okHueThumb = h('div', 'tiao-bar-thumb')
   const okHueBar = h('div', 'tiao-color-hue', okHueThumb)

@@ -29,10 +29,11 @@ export function createSelectMenu(
   const menu = h('div', 'tiao-select-menu')
   let pointerOpened = false
   const popup = createPopup(wrap, menu, onDispose, () => {
+    if (pointerOpened) {
+      pointerOpened = false
+      if (select.ownerDocument.activeElement === select) select.blur()
+    }
     select.classList.remove('tiao-pointer-focus')
-    if (!pointerOpened) return
-    pointerOpened = false
-    if (select.ownerDocument.activeElement === select) select.blur()
   })
 
   let buttons: HTMLButtonElement[] = []
@@ -112,6 +113,11 @@ export function createSelectMenu(
   select.addEventListener('blur', onBlur)
 
   const onMouseDown = (e: MouseEvent) => {
+    // keep right-click (and macOS Ctrl-click) from focusing the select or opening a native menu
+    if (e.button === 2 || (e.button === 0 && e.ctrlKey)) {
+      e.preventDefault()
+      return
+    }
     if (e.button !== 0) return
     // suppress the native picker; focus manually since preventDefault skips it
     e.preventDefault()

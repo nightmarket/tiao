@@ -83,7 +83,7 @@ export interface PaneMenuHost {
 }
 
 /** 3x3 layout mirroring the window: corners, side centers, and center. */
-const ANCHOR_GRID: Anchor[] = [
+export const ANCHOR_GRID: Anchor[] = [
   'top-left',
   'top-center',
   'top-right',
@@ -411,8 +411,8 @@ function onEdit<T>(binding: BindingApi<T>, fn: (value: T, last: boolean) => void
 }
 
 /** label + segmented tabs; the selected tab is the current value */
-function segmentedRow<T extends string>(
-  host: PaneMenuHost,
+export function segmentedRow<T extends string>(
+  host: { onDispose(fn: () => void): void },
   label: string,
   options: readonly { label: string; value: T; title?: string; icon?: SVGSVGElement }[],
   value: { get(): string; set(v: T): void },
@@ -454,8 +454,8 @@ function segmentedRow<T extends string>(
 }
 
 /** one selectable cell per position, in a row labeled "Anchor" */
-function anchorRow<T extends string>(
-  host: PaneMenuHost,
+export function anchorRow<T extends string>(
+  host: { onDispose(fn: () => void): void },
   gridClass: string,
   values: readonly T[],
   value: { get(): T | null; set(v: T): void },

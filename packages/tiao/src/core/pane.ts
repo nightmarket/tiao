@@ -15,6 +15,7 @@ import { installCaret } from './controls/caret'
 import { ensureBuiltins } from './controls/index'
 import { invalidateSliderStyles } from './controls/slider'
 import {
+  clearDockState,
   closeDock,
   type DockHost,
   type DockState,
@@ -380,14 +381,17 @@ const pinBoards = new WeakMap<Namespace, PinBoard>()
 function pinBoardFor(space: Namespace): PinBoard {
   let board = pinBoards.get(space)
   if (!board) {
-    board = createPinBoard(
-      space.document,
-      () => space.root,
-      (card) => {
+    board = createPinBoard({
+      document: space.document,
+      root: () => space.root,
+      theme: (card) => {
         applyChrome(card, globalChrome(space))
         card.classList.toggle('tiao-glass', readNotchState().glass ?? DEFAULT_GLASS)
       },
-    )
+      storageKey: isDefault(space) ? 'tiao:pins' : `tiao:pins:${space.name}`,
+      createPane: (opts) => new Pane(opts),
+      getChrome: () => globalChrome(space),
+    })
     pinBoards.set(space, board)
   }
   return board
@@ -818,6 +822,52 @@ function measurePane(p: Pane): PaneBox {
   return { width: p.element.offsetWidth, height: p.element.offsetHeight }
 }
 
+/** batch floating panes mounted within a burst so they pack and fade in together */
+const REVEAL_DEBOUNCE_MS = 80
+const REVEAL_MAX_MS = 280
+
+interface RevealBatch {
+  panes: Set<Pane>
+  startedAt: number
+  timer: ReturnType<typeof setTimeout> | null
+}
+
+const revealBatches = new WeakMap<Namespace, RevealBatch>()
+
+function flushReveal(space: Namespace): void {
+  const batch = revealBatches.get(space)
+  if (!batch) return
+  if (batch.timer !== null) clearTimeout(batch.timer)
+  revealBatches.delete(space)
+  const list = [...batch.panes]
+  if (list.length === 0) return
+  packAnchored(space)
+  for (const p of list) {
+    p.element.dataset['tiaoReveal'] = 'in'
+  }
+}
+
+function scheduleReveal(space: Namespace, pane: Pane): void {
+  pane.element.dataset['tiaoReveal'] = 'entering'
+  let batch = revealBatches.get(space)
+  const now = Date.now()
+  if (!batch) {
+    batch = { panes: new Set(), startedAt: now, timer: null }
+    revealBatches.set(space, batch)
+  }
+  batch.panes.add(pane)
+  if (batch.timer !== null) clearTimeout(batch.timer)
+  const remaining = Math.max(0, REVEAL_MAX_MS - (now - batch.startedAt))
+  const delay = Math.min(REVEAL_DEBOUNCE_MS, remaining)
+  batch.timer = setTimeout(() => flushReveal(space), delay)
+}
+
+function cancelReveal(space: Namespace, pane: Pane): void {
+  const batch = revealBatches.get(space)
+  if (batch) batch.panes.delete(pane)
+  delete pane.element.dataset['tiaoReveal']
+}
+
 function layoutAnchorGroup(anchor: Anchor, list: Pane[], sizes: PaneBox[], box: PaneBox): void {
   if (packStack(anchor) === 'mid') {
     const total =
@@ -931,6 +981,9 @@ function ensureNotch(space: Namespace): void {
       Pane.toggleDock(space)
     },
     ...valueActions(space),
+    resetSettings: () => Pane.resetSettings(space),
+    hasPins: () => (pinBoards.get(space)?.size ?? 0) > 0,
+    unpinAll: () => Pane.unpinAll(space),
     exportValues: () => Pane.exportValues(space),
     importValues: (data) => Pane.importValues(data, space),
     countOverrides: () => Pane.countOverrides(space),
@@ -1382,6 +1435,16 @@ export class Pane extends Container {
     return hide
   }
 
+  /** Unpin every featured binding in a namespace (a Document means its window namespace). */
+  static unpinAll(scope: Document | Namespace = document): void {
+    pinBoards.get(toSpace(scope))?.unpinAll()
+  }
+
+  /** Batch multiple pane mounts or updates into a single layout & notch sync pass. */
+  static batch(fn: () => void): void {
+    batchPanes(fn)
+  }
+
   /**
    * Restore every bound value in `doc` to the default its code declared and
    * forget the persisted copies. Floating panes also snap back to the
@@ -1398,6 +1461,38 @@ export class Pane extends Container {
       }
     })
     packAnchored(space)
+  }
+
+  /**
+   * Restore global, pane, dock, and featured-card UI settings to defaults,
+   * leaving bound app values and pins intact.
+   */
+  static resetSettings(scope: Document | Namespace = document): void {
+    const space = toSpace(scope)
+    const doc = space.document
+    notchStore.clear()
+    chromeStore(space).clear()
+    applyFont(doc, DEFAULT_FONT)
+    applyMode(doc, 'default')
+    batchPanes(() => {
+      if (hasDock(space)) {
+        const isDrawer = Boolean(mobileWatches.get(doc)?.controls && isDefault(space))
+        if (!isDrawer && dockBody(space)) {
+          for (const p of panesOf(space)) p.undock()
+          closeDock(space)
+        }
+        clearDockState(space)
+        if (isDrawer) applyDockChrome(space)
+      }
+      for (const p of panesIn(doc)) {
+        p.applyFontSize('small')
+        p.element.classList.toggle('tiao-glass', DEFAULT_GLASS)
+      }
+      for (const p of globalPanes(space)) p.resetPaneSettings()
+      pinBoards.get(space)?.resetSettings()
+      packAnchored(space)
+      syncNotches(doc)
+    })
   }
 
   /** whether there is a value edit to step back over in a namespace */
@@ -1564,6 +1659,8 @@ export class Pane extends Container {
       registry,
       pins: pinBoardFor(space),
       fullWidth: fullWidthOf(doc),
+      paneTitle: () => this.titleEl?.textContent || undefined,
+      trackOverrides: !options.container?.classList.contains('tiao-pane-menu'),
     }
     const storageKey = paneStorageKey(options)
     if (storageKey) {
@@ -1729,6 +1826,7 @@ export class Pane extends Container {
         onStart: () => {
           const rect = this.element.getBoundingClientRect()
           suppressClick = false
+          this.element.classList.add('tiao-dragging')
           if (this.floating) {
             const origin = this.origin()
             baseX = rect.left - origin.x
@@ -1764,6 +1862,7 @@ export class Pane extends Container {
           this.element.style.translate = `${this.inlineOffset.x}px ${this.inlineOffset.y}px`
         },
         onEnd: (s) => {
+          this.element.classList.remove('tiao-dragging')
           if (!canDrag() || !s.moved) return
           // moved can become true on pointerup alone (no prior moved onMove)
           suppressClick = true
@@ -1948,6 +2047,7 @@ export class Pane extends Container {
         ensureNotch(space)
       }
       this.disposers.push(() => {
+        cancelReveal(space, this)
         floatingPanes.delete(this)
         const anchor = this._anchor
         releaseNotch(space)
@@ -1969,6 +2069,7 @@ export class Pane extends Container {
     // a persisted free position may be off-screen on a smaller window
     this.clampToViewport()
     if (this.floating && this._anchor && !this.docked) packAnchored(space, this._anchor)
+    if (this.floating && !this.docked && !this.hidden) scheduleReveal(space, this)
     if (this.floating) this.disposers.push(observePaneSize(this))
     syncNotch(space)
 
@@ -2000,6 +2101,7 @@ export class Pane extends Container {
     this._expanded = v
     this.applyExpanded()
     this.saveState({ expanded: v })
+    if (this._anchor && this.movable && !this.hidden) packAnchored(this.namespace, this._anchor)
   }
 
   /** free to be positioned: floating and not currently parked in the dock */
@@ -2017,6 +2119,13 @@ export class Pane extends Container {
   override set hidden(v: boolean) {
     if (super.hidden === v) return
     super.hidden = v
+    if (v) {
+      cancelReveal(this.namespace, this)
+    } else if (this.floating && !this.docked) {
+      if (this.element.dataset['tiaoReveal'] === 'entering') {
+        this.element.dataset['tiaoReveal'] = 'in'
+      }
+    }
     syncNotch(this.namespace)
     if (this._anchor) packAnchored(this.namespace, this._anchor)
   }
@@ -2295,6 +2404,35 @@ export class Pane extends Container {
     this._stack = 0
     this._column = 0
     this.saveState({ x: undefined, y: undefined, anchor: undefined })
+  }
+
+  /** restore this pane's chrome, size, drag, expanded state, and anchor to code defaults */
+  private resetPaneSettings(): void {
+    this.store?.clear()
+    this._theme = 'dark'
+    applyThemeClass(this.element, this._theme)
+    applyStyleClass(this.element, normalizeStyle(this.options.style))
+    this.element.style.removeProperty('--tiao-accent')
+    if (this.options.theme) this.applyTheme(this.options.theme)
+    if (this._numbers) {
+      this._numbers = false
+      this.renumber()
+    }
+    this._draggable = this.options.draggable ?? this.floating
+    this.applyDraggable()
+    this.element.style.width = this.options.width !== undefined ? `${this.options.width}px` : ''
+    if (this.options.maxHeight !== undefined) {
+      this.element.style.setProperty('--tiao-max-height', `${this.options.maxHeight}px`)
+    } else {
+      this.element.style.removeProperty('--tiao-max-height')
+    }
+    this._expanded = this.options.expanded ?? true
+    this.applyExpanded()
+    if (this.floating) {
+      this._anchor = this.options.anchor ?? 'top-right'
+      this._stack = 0
+      this._column = 0
+    }
   }
 
   /**

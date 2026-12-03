@@ -747,8 +747,11 @@ describe('Pane registry and chrome', () => {
     later.dispose()
   })
 
-  it('notch glass frosts every floating pane and the notch, and is on by default', () => {
+  it('notch glass frosts every floating pane, pinned card, and the notch, and is on by default', () => {
     const pane = new Pane()
+    const speed = pane.addBinding({ speed: 1 }, 'speed')
+    speed.pinned = true
+    const pin = document.querySelector('.tiao-pins > .tiao-pin') as HTMLElement
     const container = document.createElement('div')
     document.body.append(container)
     const inline = new Pane({ container })
@@ -756,6 +759,7 @@ describe('Pane registry and chrome', () => {
     const glassy = (el: HTMLElement) => el.classList.contains('tiao-glass')
     expect(Pane.glass).toBe(true)
     expect(glassy(pane.element)).toBe(true)
+    expect(glassy(pin)).toBe(true)
     expect(glassy(notch)).toBe(true)
     // inline panes sit in the page layout, not over a canvas
     expect(glassy(inline.element)).toBe(false)
@@ -764,6 +768,7 @@ describe('Pane registry and chrome', () => {
     notchMenuTab('Glass', 'Off').click()
     expect(Pane.glass).toBe(false)
     expect(glassy(pane.element)).toBe(false)
+    expect(glassy(pin)).toBe(false)
     expect(glassy(notch)).toBe(false)
     expect(JSON.parse(localStorage.getItem('tiao:notch')!).glass).toBe(false)
 
@@ -773,6 +778,7 @@ describe('Pane registry and chrome', () => {
     notchMenuTab('Glass', 'On').click()
     expect(glassy(pane.element)).toBe(true)
     expect(glassy(later.element)).toBe(true)
+    expect(glassy(pin)).toBe(true)
     expect(glassy(notch)).toBe(true)
 
     pane.dispose()
@@ -3101,25 +3107,71 @@ describe('Pane registry and chrome', () => {
     }
   })
 
-  it('notch tucks copy, import, and reset into a menu under the more button', () => {
-    const pane = new Pane()
+  it('notch tucks copy, import, unpin all, reset, and reset settings into a menu under the more button', async () => {
+    const params = { a: 1, b: 2 }
+    const pane = new Pane({ id: 'more-menu' })
+    const a = pane.addBinding(params, 'a')
+    const b = pane.addBinding(params, 'b')
     const more = document.querySelector('.tiao-notch-more') as HTMLButtonElement
     const menu = document.querySelector('.tiao-notch-menu') as HTMLElement
+    const unpin = menu.querySelector('.tiao-notch-unpin') as HTMLButtonElement
     expect([...menu.children].map((item) => item.textContent)).toEqual([
       'Copy',
       'Import',
+      'Unpin all',
       'Reset to defaults',
+      'Reset settings',
     ])
     more.click()
     expect(menu.classList.contains('tiao-open')).toBe(true)
     expect(more.getAttribute('aria-expanded')).toBe('true')
+    expect(unpin.disabled).toBe(true)
     document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
     expect(menu.classList.contains('tiao-open')).toBe(false)
+
+    // unpin all clears every pinned card and its saved flag, then closes the menu
+    a.pinned = true
+    b.pinned = true
+    expect(document.querySelectorAll('.tiao-pins > .tiao-pin')).toHaveLength(2)
+    more.click()
+    expect(unpin.disabled).toBe(false)
+    unpin.click()
+    expect(menu.classList.contains('tiao-open')).toBe(false)
+    expect(a.pinned).toBe(false)
+    expect(b.pinned).toBe(false)
+    expect(document.querySelector('.tiao-pins')).toBeNull()
+    expect(JSON.parse(localStorage.getItem('tiao:more-menu:pins')!)).toEqual({})
+
+    // changing global settings never marks menu rows changed or adds to the changed count
+    const notchMenu = openNotchMenu()
+    const modeSelect = [...notchMenu.querySelectorAll('.tiao-row')]
+      .find((r) => r.querySelector('.tiao-label')?.textContent === 'Mode')!
+      .querySelector('select') as HTMLSelectElement
+    selectOption(modeSelect, 'Full Width')
+    await Promise.resolve()
+    expect(Pane.mode).toBe('full-width')
+    expect(notchMenu.querySelector('.tiao-row-changed')).toBeNull()
+    expect(document.querySelector('.tiao-notch-changes')?.textContent).toBe('0 changed')
+
+    // reset settings restores global + pane settings while keeping bound values intact
+    a.value.set(5)
+    Pane.setFont('areal')
+    Pane.setFontSize('large')
+    pane.theme = 'light'
+    more.click()
+    ;(menu.querySelector('.tiao-notch-reset-settings') as HTMLButtonElement).click()
+    expect(menu.classList.contains('tiao-open')).toBe(false)
+    expect(Pane.font).toBe('geist')
+    expect(Pane.fontSize).toBe('small')
+    expect(Pane.mode).toBe('default')
+    expect(pane.theme).toBe('dark')
+    expect(params.a).toBe(5)
 
     // reset runs from the menu, which closes behind it
     more.click()
     ;(menu.querySelector('.tiao-notch-reset') as HTMLButtonElement).click()
     expect(menu.classList.contains('tiao-open')).toBe(false)
+    expect(params.a).toBe(1)
     pane.dispose()
   })
 
@@ -3340,6 +3392,12 @@ describe('Pane registry and chrome', () => {
     const onWinWheel = () => propagated++
     window.addEventListener('wheel', onWinWheel)
 
+    // right-click prevents default on mousedown so the select neither opens nor takes focus
+    const rightDown = new MouseEvent('mousedown', { button: 2, bubbles: true, cancelable: true })
+    select.dispatchEvent(rightDown)
+    expect(rightDown.defaultPrevented).toBe(true)
+    expect(card.querySelector('.tiao-select-menu.tiao-open')).toBeNull()
+
     // pointer open marks pointer focus and raises the active card
     select.dispatchEvent(
       new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }),
@@ -3395,6 +3453,167 @@ describe('Pane registry and chrome', () => {
     pane.dispose()
   })
 
+  it('batches initial floating pane reveal together', () => {
+    vi.useFakeTimers()
+    let a: Pane | null = null
+    let b: Pane | null = null
+    try {
+      a = new Pane({ title: 'First' })
+      b = new Pane({ title: 'Second' })
+      expect(a.element.dataset['tiaoReveal']).toBe('entering')
+      expect(b.element.dataset['tiaoReveal']).toBe('entering')
+
+      vi.advanceTimersByTime(100)
+      expect(a.element.dataset['tiaoReveal']).toBe('in')
+      expect(b.element.dataset['tiaoReveal']).toBe('in')
+    } finally {
+      a?.dispose()
+      b?.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('featured cards expose vertical/horizontal layout, gap toggle, S/M/L size, and no notch folder', () => {
+    const params = { speed: 5, tint: '#ff0000', enabled: true }
+    const pane = new Pane({ title: 'Lighting' })
+    const folder = pane.addFolder({ title: 'Sun' })
+    const speed = folder.addBinding(params, 'speed', { min: 0, max: 10 })
+    const tint = folder.addBinding(params, 'tint')
+    const enabled = folder.addBinding(params, 'enabled')
+    speed.pinned = true
+    tint.pinned = true
+    enabled.pinned = true
+
+    const stack = document.querySelector('.tiao-pins') as HTMLElement
+    expect(stack.dataset['tiaoAnchor']).toBe('bottom-center')
+    expect(stack.dataset['tiaoPinsLayout']).toBe('vertical')
+    expect(stack.dataset['tiaoPinsSize']).toBe('m')
+    expect(stack.hasAttribute('data-tiao-pins-merged')).toBe(false)
+    expect(stack.hasAttribute('data-tiao-pins-multi')).toBe(true)
+    expect(stack.hasAttribute('data-tiao-grip-bottom')).toBe(false)
+    // subtle pill drag handle has no SVG icon; left-side card reorder icons are removed
+    const grip = stack.querySelector('.tiao-pins-grip') as HTMLElement
+    expect(grip).not.toBeNull()
+    expect(grip.querySelector('svg')).toBeNull()
+    expect(stack.querySelector('.tiao-pin-reorder')).toBeNull()
+
+    const cards = [...stack.querySelectorAll(':scope > .tiao-pin')] as HTMLElement[]
+    expect(cards).toHaveLength(3)
+    expect(cards[0]!.classList.contains('tiao-pin-in')).toBe(true)
+    // no colored default tick on full-width / featured sliders
+    expect(cards[0]!.querySelector('.tiao-slider-default')).toBeNull()
+    expect(cards[0]!.classList.contains('tiao-pin-first')).toBe(true)
+    expect(cards[2]!.classList.contains('tiao-pin-last')).toBe(true)
+
+    // right-click a pinned card -> row toolbar shows Featured settings gear button
+    cards[0]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    const gear = document.querySelector('.tiao-row-toolbar-settings') as HTMLButtonElement
+    expect(gear).not.toBeNull()
+    expect(gear.hidden).toBe(false)
+    gear.click()
+
+    const pop = document.querySelector('.tiao-pins-settings.tiao-open') as HTMLElement
+    expect(pop).not.toBeNull()
+    // no anchor grid or draggable toggle (always draggable)
+    expect(pop.querySelector('.tiao-anchor-grid')).toBeNull()
+    expect(
+      [...pop.querySelectorAll('.tiao-label')].some((el) => el.textContent === 'Draggable'),
+    ).toBe(false)
+
+    const horizTab = [...pop.querySelectorAll('.tiao-tab-button')].find(
+      (b) => b.textContent === 'Horizontal',
+    ) as HTMLButtonElement
+    horizTab.click()
+    expect(stack.dataset['tiaoPinsLayout']).toBe('horizontal')
+
+    // Gap toggle switches between spaced cards and merged no-gap look
+    const gapRow = [...pop.querySelectorAll('.tiao-row')].find(
+      (r) => r.querySelector('.tiao-label')?.textContent === 'Gap',
+    )!
+    ;(gapRow.querySelector('.tiao-check') as HTMLInputElement).click()
+    expect(stack.hasAttribute('data-tiao-pins-merged')).toBe(true)
+
+    // Size offers S, M, L
+    const sTab = [...pop.querySelectorAll('.tiao-tab-button')].find(
+      (b) => b.textContent === 'S',
+    ) as HTMLButtonElement
+    const lTab = [...pop.querySelectorAll('.tiao-tab-button')].find(
+      (b) => b.textContent === 'L',
+    ) as HTMLButtonElement
+    sTab.click()
+    expect(stack.dataset['tiaoPinsSize']).toBe('s')
+    lTab.click()
+    expect(stack.dataset['tiaoPinsSize']).toBe('l')
+
+    // notch settings menu no longer contains a Featured folder
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    const notchMenu = openNotchMenu()
+    const featuredFolder = [...notchMenu.querySelectorAll('.tiao-folder-title')].find(
+      (el) => el.textContent === 'Featured',
+    )
+    expect(featuredFolder).toBeUndefined()
+
+    // resetSettings restores featured stack layout, gap, and size
+    Pane.resetSettings()
+    expect(stack.dataset['tiaoPinsLayout']).toBe('vertical')
+    expect(stack.dataset['tiaoPinsSize']).toBe('m')
+    expect(stack.hasAttribute('data-tiao-pins-merged')).toBe(false)
+
+    pane.dispose()
+  })
+
+  it('reorders pinned cards by long-pressing the label side and still toggles on quick tap', () => {
+    vi.useFakeTimers()
+    const params = { alpha: true, beta: false }
+    const pane = new Pane({ title: 'Toggles' })
+    try {
+      const a = pane.addBinding(params, 'alpha')
+      const b = pane.addBinding(params, 'beta')
+      a.pinned = true
+      b.pinned = true
+
+      const stack = document.querySelector('.tiao-pins') as HTMLElement
+      const cards = () => [...stack.querySelectorAll(':scope > .tiao-pin')] as HTMLElement[]
+      const first = cards()[0]!
+      const second = cards()[1]!
+      first.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, width: 272, height: 40, right: 272, bottom: 40 }) as DOMRect
+      second.getBoundingClientRect = () =>
+        ({ left: 0, top: 46, width: 272, height: 40, right: 272, bottom: 86 }) as DOMRect
+
+      // quick tap on label side toggles alpha without reordering
+      const label = first.querySelector('.tiao-label') as HTMLElement
+      label.dispatchEvent(
+        new MouseEvent('pointerdown', { button: 0, clientX: 20, clientY: 20, bubbles: true }),
+      )
+      vi.advanceTimersByTime(60)
+      document.dispatchEvent(
+        new MouseEvent('pointerup', { button: 0, clientX: 20, clientY: 20, bubbles: true }),
+      )
+      expect(params.alpha).toBe(false)
+      expect(cards()[0]).toBe(first)
+
+      // long-press (> 220ms) on label side lifts card and drags it past the second card
+      label.dispatchEvent(
+        new MouseEvent('pointerdown', { button: 0, clientX: 20, clientY: 20, bubbles: true }),
+      )
+      vi.advanceTimersByTime(240)
+      expect(first.classList.contains('tiao-pin-reordering')).toBe(true)
+      document.dispatchEvent(
+        new MouseEvent('pointermove', { button: 0, clientX: 20, clientY: 75, bubbles: true }),
+      )
+      document.dispatchEvent(
+        new MouseEvent('pointerup', { button: 0, clientX: 20, clientY: 75, bubbles: true }),
+      )
+      expect(first.classList.contains('tiao-pin-reordering')).toBe(false)
+      expect(cards()[0]).toBe(second)
+      expect(cards()[1]).toBe(first)
+    } finally {
+      pane.dispose()
+      vi.useRealTimers()
+    }
+  })
+
   it('positions measured slider handles via transform vars and shares pane style reads', () => {
     const callbacks: ResizeObserverCallback[] = []
     vi.stubGlobal(
@@ -3440,6 +3659,37 @@ describe('Pane registry and chrome', () => {
       const handles = tracks[0]!.querySelector('.tiao-slider-handles') as HTMLElement
       expect(handles.classList.contains('tiao-measured')).toBe(true)
       expect(handles.style.getPropertyValue('--tiao-handle-end-x')).not.toBe('')
+
+      // pinned slider marks .tiao-slider-label-overlap whenever the handlebar crosses its steady label
+      a.pinned = true
+      const card = document.querySelector('.tiao-pins > .tiao-pin') as HTMLElement
+      const numberEl = card.querySelector('.tiao-number') as HTMLElement
+      const pinTrack = card.querySelector('.tiao-slider') as HTMLElement
+      const label = card.querySelector('.tiao-slider-label') as HTMLElement
+      label.style.paddingLeft = '12px'
+      label.getBoundingClientRect = () => ({ width: 56, height: 40 }) as DOMRect
+      for (const cb of callbacks) {
+        cb(
+          [
+            {
+              target: pinTrack,
+              contentRect: { width: 200, height: 40 } as DOMRectReadOnly,
+              borderBoxSize: [],
+              contentBoxSize: [],
+              devicePixelContentBoxSize: [],
+            },
+          ],
+          {} as ResizeObserver,
+        )
+      }
+      // at 50% (x = 100px) the handle is clear of the 12..56px label
+      expect(numberEl.classList.contains('tiao-slider-label-overlap')).toBe(false)
+      // at 20% (x = 40px) the handle sits inside the label span
+      a.value.set(0.2)
+      expect(numberEl.classList.contains('tiao-slider-label-overlap')).toBe(true)
+      // moving back past the label clears the overlap marker
+      a.value.set(0.8)
+      expect(numberEl.classList.contains('tiao-slider-label-overlap')).toBe(false)
     } finally {
       pane.dispose()
       styleSpy.mockRestore()

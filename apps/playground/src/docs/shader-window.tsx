@@ -1,8 +1,8 @@
 import { type BindingApi, onInterval, Pane } from '@nightmarket/tiao/core'
 import { addFpsGraph } from '@nightmarket/tiao/plugin-fps'
 import type { ThumbEntry } from '@nightmarket/tiao/plugin-thumbnails'
-import { motion } from 'motion/react'
-import { useEffect, useRef } from 'react'
+import { type AnimationPlaybackControls, animate } from 'motion/react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import earthThumb from './hero/earth.webp'
 import mesaThumb from './hero/mesa.webp'
 import { type HeroParams, startHero } from './hero/scene'
@@ -223,34 +223,93 @@ function mountHeroPane(params: HeroParams): HeroPane {
 /** the landing tour plays once a visit, not every time the overview mounts */
 let toured = false
 
+/** easing curve for the fullscreen-to-window zoom-out */
+const ZOOM_EASE = [0.22, 1, 0.36, 1] as const
+/** how long the fullscreen canvas wakes up before zooming out */
+const FULLSCREEN_HOLD_MS = 1000
+/** how long the zoom out takes */
+const ZOOM_OUT_S = 1.15
+/** how long after the zoom before the cursor tour starts */
+const STAGGER_SETTLE_MS = 520
+
 /**
  * A mini window running a three.js scene: a tiao of its own (the `hero`
  * namespace) rooted in the view, so its pane floats in the scene's top right
  * corner and scrolls with the page, and its notch hangs from the scene's top
- * edge. The first time it mounts it fades in before dawn, and a cursor in the
- * pane brings the sun up.
+ * edge. On first visit it opens fullscreen and zooms out to the window, then
+ * the page fades in and the cursor tour plays.
  */
 export function ShaderWindow() {
   const frameRef = useRef<HTMLElement>(null)
   const viewRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const veilRef = useRef<HTMLDivElement>(null)
   const cursorRef = useRef<HTMLDivElement>(null)
+  const introPlannedRef = useRef(false)
+
+  // before paint, so the resting layout never flashes
+  useLayoutEffect(() => {
+    const frame = frameRef.current
+    const canvas = canvasRef.current
+    const veil = veilRef.current
+    if (!frame || !canvas || !veil) return
+    const shouldIntro =
+      !toured && window.scrollY < 100 && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    introPlannedRef.current = shouldIntro
+    if (!shouldIntro) return
+    frame.style.transform = ''
+    const fr = frame.getBoundingClientRect()
+    const cr = canvas.getBoundingClientRect()
+    if (!cr.width || !cr.height) {
+      introPlannedRef.current = false
+      return
+    }
+    // the whole frame scales, so the window chrome sits just offscreen while the canvas fills the viewport
+    const scale = Math.max(window.innerWidth / cr.width, window.innerHeight / cr.height) * 1.03
+    const frCx = fr.left + fr.width / 2
+    const frCy = fr.top + fr.height / 2
+    const crCx = cr.left + cr.width / 2
+    const crCy = cr.top + cr.height / 2
+    const tx = window.innerWidth / 2 - (frCx + (crCx - frCx) * scale)
+    const ty = window.innerHeight / 2 - (frCy + (crCy - frCy) * scale)
+    document.documentElement.dataset['docsIntro'] = 'fullscreen'
+    animate(frame, { x: tx, y: ty, scale }, { duration: 0 })
+    animate(veil, { opacity: 1 }, { duration: 0 })
+    return () => {
+      delete document.documentElement.dataset['docsIntro']
+      frame.style.transform = ''
+      veil.style.opacity = ''
+    }
+  }, [])
+
   useEffect(() => {
     const params = heroParams()
     const { mesa } = params
     const morning = mesa.time
-    const touring = !toured && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    const touring = introPlannedRef.current
     // dawn is the default the tour starts from, so the morning it drags to counts as a change
     if (touring) mesa.time = TOUR_DAWN
     const release = Pane.namespace('hero', { root: viewRef.current! })
     const stop = startHero(canvasRef.current!, params)
     const { pane, dispose, sunFolder, time, azimuth } = mountHeroPane(params)
+
     let stopTour: (() => void) | null = null
-    if (touring) {
+    let cancelled = false
+    const timers: ReturnType<typeof setTimeout>[] = []
+    const anims: AnimationPlaybackControls[] = []
+
+    const clearIntroInline = () => {
+      if (frameRef.current) frameRef.current.style.transform = ''
+      if (veilRef.current) veilRef.current.style.opacity = ''
+    }
+
+    const launchTour = () => {
+      if (cancelled) return
       const view = viewRef.current!
       stopTour = startSunriseTour({
         frame: frameRef.current!,
         cursor: cursorRef.current!,
+        enterMs: 180,
         reachable: () => !pane.hidden && pane.expanded && view.contains(pane.element),
         folder: sunFolder,
         slider: {
@@ -282,37 +341,105 @@ export function ShaderWindow() {
         },
       })
     }
+
+    const INTERRUPTS = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const
+    const stopIntroListeners = () => {
+      for (const type of INTERRUPTS) window.removeEventListener(type, skipIntro, true)
+    }
+    const skipIntro = () => {
+      stopIntroListeners()
+      for (const id of timers) clearTimeout(id)
+      timers.length = 0
+      for (const a of anims) a.stop()
+      anims.length = 0
+      delete document.documentElement.dataset['docsIntro']
+      clearIntroInline()
+      toured = true
+      // let the sun finish rising smoothly if the visitor interrupted before the tour started
+      const rise = animate(mesa.time, morning, {
+        duration: 0.9,
+        ease: [0.4, 0, 0.2, 1],
+        onUpdate: (v) => {
+          mesa.time = v
+        },
+        onComplete: () => {
+          mesa.time = morning
+          time.refresh()
+        },
+      })
+      anims.push(rise)
+    }
+
+    if (touring && frameRef.current && veilRef.current) {
+      const frame = frameRef.current
+      const veil = veilRef.current
+      for (const type of INTERRUPTS) window.addEventListener(type, skipIntro, true)
+
+      // a veil's opacity rather than a filter on the canvas, which would cost a pass per frame
+      anims.push(animate(veil, { opacity: 0 }, { duration: 0.95, ease: [0.4, 0, 0.2, 1] }))
+
+      // the notch and pane fade in during the zoom (docs.css)
+      timers.push(
+        setTimeout(() => {
+          if (cancelled) return
+          document.documentElement.dataset['docsIntro'] = 'zooming'
+          const zoom = animate(
+            frame,
+            { x: 0, y: 0, scale: 1 },
+            { duration: ZOOM_OUT_S, ease: ZOOM_EASE },
+          )
+          anims.push(zoom)
+
+          // the title, install, then the rest of the page, as the zoom lands
+          timers.push(
+            setTimeout(
+              () => {
+                if (cancelled) return
+                document.documentElement.dataset['docsIntro'] = 'stagger'
+              },
+              Math.round(ZOOM_OUT_S * 780),
+            ),
+          )
+
+          zoom.finished.then(() => {
+            if (cancelled) return
+            clearIntroInline()
+            timers.push(
+              setTimeout(() => {
+                if (cancelled) return
+                stopIntroListeners()
+                delete document.documentElement.dataset['docsIntro']
+                launchTour()
+              }, STAGGER_SETTLE_MS),
+            )
+          })
+        }, FULLSCREEN_HOLD_MS),
+      )
+    }
+
     return () => {
+      cancelled = true
+      stopIntroListeners()
+      for (const id of timers) clearTimeout(id)
+      for (const a of anims) a.stop()
       stopTour?.()
+      delete document.documentElement.dataset['docsIntro']
+      clearIntroInline()
       dispose()
       stop()
       release()
     }
   }, [])
   return (
-    <motion.figure
-      ref={frameRef}
-      className="docs-window"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1, transition: { duration: 3, ease: 'easeInOut' } }}
-    >
+    <figure ref={frameRef} className="docs-window">
       <WindowLights />
       <div ref={viewRef} className="docs-window-view">
-        {/* the scene wakes up, brightening from the dark as the window fades in */}
-        <motion.canvas
-          ref={canvasRef}
-          className="docs-window-screen"
-          initial={{ filter: 'brightness(0)' }}
-          animate={{
-            filter: 'brightness(1)',
-            transition: { duration: 4.5, ease: [0.4, 0, 0.2, 1] },
-            transitionEnd: { filter: 'none' },
-          }}
-        />
+        <canvas ref={canvasRef} className="docs-window-screen" />
+        <div ref={veilRef} className="docs-window-veil" aria-hidden="true" />
       </div>
       <div ref={cursorRef} className="docs-tour-cursor" aria-hidden="true">
         <CursorIcon />
       </div>
-    </motion.figure>
+    </figure>
   )
 }

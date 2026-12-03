@@ -33,6 +33,8 @@ export type AddBindingOptions = BindingOptions & VisibilityOptions
 export interface PluginContext<T> {
   document: Document
   value: Value<T>
+  /** initial value the binding resets to, when available */
+  defaultValue?: T
   options: BindingOptions
   /** row label (plugins with full-row layouts render it themselves) */
   label: string

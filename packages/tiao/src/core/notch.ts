@@ -9,6 +9,7 @@ import {
   logoMark,
   moreIcon,
   panelLeftIcon,
+  pinOffIcon,
   redoIcon,
   rotateCcwIcon,
   searchIcon,
@@ -51,6 +52,12 @@ export interface NotchHost
   toggleDocked(): void
   /** restore every bound value and pane position to the default the code declared */
   reset(): void
+  /** restore global, pane, dock, and featured UI settings to defaults */
+  resetSettings(): void
+  /** whether any binding in this namespace is currently pinned */
+  hasPins(): boolean
+  /** unpin every featured binding in this namespace */
+  unpinAll(): void
   /** every persisted bound value, JSON-ready */
   exportValues(): unknown
   /** apply what exportValues produced; returns how many rows took a value */
@@ -129,13 +136,33 @@ export function createNotch(host: NotchHost): Notch {
     const importBtn = menuItem('tiao-notch-import', importIcon(), 'Import', 'Import settings')
     importBtn.setAttribute('aria-haspopup', 'dialog')
     importBtn.setAttribute('aria-expanded', 'false')
+    const unpinBtn = menuItem(
+      'tiao-notch-unpin',
+      pinOffIcon(),
+      'Unpin all',
+      'Unpin all featured parameters',
+    )
     const resetBtn = menuItem(
       'tiao-notch-reset',
       rotateCcwIcon(),
       'Reset to defaults',
       'Reset values and positions to defaults',
     )
-    const moreMenu = h('div', 'tiao-notch-menu', copyBtn, importBtn, resetBtn)
+    const resetSettingsBtn = menuItem(
+      'tiao-notch-reset-settings',
+      rotateCcwIcon(),
+      'Reset settings',
+      'Reset global and pane settings to defaults',
+    )
+    const moreMenu = h(
+      'div',
+      'tiao-notch-menu',
+      copyBtn,
+      importBtn,
+      unpinBtn,
+      resetBtn,
+      resetSettingsBtn,
+    )
     moreMenu.setAttribute('role', 'menu')
     const moreBtn = notchButton('tiao-notch-more', moreIcon(), 'More actions')
     moreBtn.setAttribute('aria-haspopup', 'menu')
@@ -172,7 +199,9 @@ export function createNotch(host: NotchHost): Notch {
       changesText,
       copyBtn,
       importBtn,
+      unpinBtn,
       resetBtn,
+      resetSettingsBtn,
       more,
       moreBtn,
       moreMenu,
@@ -190,7 +219,9 @@ export function createNotch(host: NotchHost): Notch {
     changesText,
     copyBtn,
     importBtn,
+    unpinBtn,
     resetBtn,
+    resetSettingsBtn,
     more,
     moreBtn,
     moreMenu,
@@ -275,6 +306,7 @@ export function createNotch(host: NotchHost): Notch {
   function setMenuOpen(open: boolean) {
     if (open === menuOpen) return
     menuOpen = open
+    if (open) unpinBtn.disabled = !host.hasPins()
     moreMenu.classList.toggle('tiao-open', open)
     moreBtn.setAttribute('aria-expanded', String(open))
     if (open) {
@@ -360,9 +392,17 @@ export function createNotch(host: NotchHost): Notch {
     setMenuOpen(false)
     importPanel.toggle()
   }
+  const onUnpin = () => {
+    setMenuOpen(false)
+    host.unpinAll()
+  }
   const onReset = () => {
     setMenuOpen(false)
     host.reset()
+  }
+  const onResetSettings = () => {
+    setMenuOpen(false)
+    host.resetSettings()
   }
   const onChanges = () => host.revealOverrides()
   const onUndo = () => host.history.undo()
@@ -377,7 +417,9 @@ export function createNotch(host: NotchHost): Notch {
   changesBtn.addEventListener('click', onChanges)
   copyBtn.addEventListener('click', onCopy)
   importBtn.addEventListener('click', onImport)
+  unpinBtn.addEventListener('click', onUnpin)
   resetBtn.addEventListener('click', onReset)
+  resetSettingsBtn.addEventListener('click', onResetSettings)
 
   disposers.push(
     tooltip(hideBtn, () => (host.getHidden() ? 'Show panes (H)' : 'Hide panes (H)')),
@@ -417,7 +459,9 @@ export function createNotch(host: NotchHost): Notch {
       changesBtn.removeEventListener('click', onChanges)
       copyBtn.removeEventListener('click', onCopy)
       importBtn.removeEventListener('click', onImport)
+      unpinBtn.removeEventListener('click', onUnpin)
       resetBtn.removeEventListener('click', onReset)
+      resetSettingsBtn.removeEventListener('click', onResetSettings)
       setMenuOpen(false)
       clearTimeout(copiedTimer)
       stopWatching()

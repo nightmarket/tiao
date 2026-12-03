@@ -52,9 +52,11 @@
   --tiao-bg-solid: #ffffff;
   /* how opaque the glass is (global Glass setting; see .tiao-glass): a light
      pane stays near white over a dark page, so its body reads lighter than its
-     header, and a pinned card frostier than a pane but still legible */
+     header, and a pinned card frostier than a pane while staying clearly glassy */
   --tiao-glass-mix: 94%;
   --tiao-pin-glass-mix: 86%;
+  --tiao-pin-rim: rgba(255, 255, 255, 0.78);
+  --tiao-pin-shadow: 0 6px 20px rgba(15, 23, 42, 0.1), 0 1px 3px rgba(15, 23, 42, 0.08);
   --tiao-bg: color-mix(in srgb, var(--tiao-bg-solid) var(--tiao-glass-mix), transparent);
   --tiao-fg: var(--tiao-neutral-950);
   --tiao-fg-strong: var(--tiao-neutral-800);
@@ -97,7 +99,7 @@
   /* the popup shadow cast upward, for the drawer that rises from the bottom edge */
   --tiao-shadow-sheet: 0 0 0 1px var(--tiao-border), 0 -10px 32px rgba(15, 23, 42, 0.16);
   --tiao-shadow-raised: 0 1px 2px rgba(15, 23, 42, 0.12), 0 0 0 1px rgba(15, 23, 42, 0.05);
-  --tiao-backdrop-filter: blur(16px) saturate(1.2);
+  --tiao-backdrop-filter: blur(10px) saturate(1.15);
   --tiao-overlay-filter: blur(3px) saturate(1.05);
   /* the --tiao-face-* fallbacks are the System font; the global Font setting
      fills them in (see :root[data-tiao-font] below) */
@@ -130,7 +132,7 @@
   --tiao-control-height: calc(var(--tiao-row-height) - 2px);
   /* fill-edge / scrub bars; 3px inset each side of the track */
   --tiao-handle-height: calc(var(--tiao-control-height) - 6px);
-  --tiao-titlebar-height: 24px;
+  --tiao-titlebar-height: 30px;
   --tiao-header-height: 24px;
   --tiao-gap: 6px;
   --tiao-tree-pad: 6px;
@@ -204,7 +206,9 @@
     .tiao-theme-catppuccin
   ) {
   --tiao-glass-mix: 80%;
-  --tiao-pin-glass-mix: 60%;
+  --tiao-pin-glass-mix: 76%;
+  --tiao-pin-rim: rgba(255, 255, 255, 0.14);
+  --tiao-pin-shadow: 0 8px 24px rgba(0, 0, 0, 0.32), 0 1px 4px rgba(0, 0, 0, 0.28);
   --tiao-accent-ink: var(--tiao-accent);
 }
 
@@ -337,7 +341,7 @@
   --tiao-font-size: 10px;
   --tiao-font-size-mono: 9px;
   --tiao-row-height: 15px;
-  --tiao-titlebar-height: 20px;
+  --tiao-titlebar-height: 26px;
   --tiao-header-height: 20px;
   --tiao-gap: 5px;
   --tiao-tree-pad: 5px;
@@ -355,7 +359,7 @@
   --tiao-font-size: 12px;
   --tiao-font-size-mono: 11px;
   --tiao-row-height: 22px;
-  --tiao-titlebar-height: 28px;
+  --tiao-titlebar-height: 34px;
   --tiao-header-height: 28px;
   --tiao-gap: 7px;
   --tiao-tree-pad: 7px;
@@ -384,10 +388,31 @@
 
 /*
  * Glass (global setting, on by default): a translucent, frosted surface for
- * floating panes and the notch. Opaque is the default because the blur re-runs
- * every frame the canvas underneath changes.
+ * floating panes, pinned cards, and the notch. Panes isolate the backdrop-filter
+ * onto ::before so inner row repaints never dirty the blur layer, and collapsed
+ * panes drop ::before once folded (their titlebar is opaque). Moving backdrop
+ * off the pane root also avoids turning a pinned card into a Backdrop Root so
+ * its dropdown menu can frost the live scene behind it.
  */
-.tiao-pane.tiao-glass,
+.tiao-pane.tiao-glass {
+  background: transparent;
+}
+.tiao-pane.tiao-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--tiao-bg);
+  backdrop-filter: var(--tiao-backdrop-filter);
+  -webkit-backdrop-filter: var(--tiao-backdrop-filter);
+  contain: strict;
+  pointer-events: none;
+}
+.tiao-pane.tiao-glass:not(.tiao-expanded, .tiao-pin)::before {
+  display: none;
+  transition: display var(--tiao-spring-collapse, 0.18s) allow-discrete;
+}
 .tiao-notch.tiao-glass,
 .tiao-drawer-button.tiao-glass {
   background: var(--tiao-bg);
@@ -420,6 +445,24 @@
   z-index: 9999;
   /* its own layer, laid out apart from the page (base .tiao-pane sets contain: layout style) */
   will-change: transform;
+}
+.tiao-pane.tiao-floating[data-tiao-reveal="entering"] {
+  opacity: 0;
+  pointer-events: none;
+}
+.tiao-pane.tiao-floating[data-tiao-reveal="in"] {
+  animation: tiao-pane-in 0.24s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+@keyframes tiao-pane-in {
+  from {
+    opacity: 0;
+    scale: 0.985;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tiao-pane.tiao-floating[data-tiao-reveal="in"] {
+    animation: none;
+  }
 }
 
 .tiao-hidden {
@@ -629,6 +672,12 @@
 .tiao-notch-menu-item.tiao-notch-on .tiao-icon {
   color: var(--tiao-accent);
 }
+.tiao-notch-menu-item:disabled,
+.tiao-notch-menu-item:disabled .tiao-icon {
+  color: var(--tiao-fg-faint);
+  background: none;
+  cursor: default;
+}
 .tiao-notch-btn:disabled {
   color: var(--tiao-fg-faint);
   background: none;
@@ -711,6 +760,9 @@
   box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+.tiao-pane.tiao-docked::before {
+  display: none;
 }
 .tiao-pane.tiao-docked + .tiao-pane.tiao-docked {
   border-top: 1px solid var(--tiao-border);
@@ -965,6 +1017,7 @@
   border: none;
   padding: 0;
   margin: 0;
+  outline: none;
 }
 :where(.tiao-pane, .tiao-notch, .tiao-dock) :where(button) {
   cursor: pointer;
@@ -973,6 +1026,11 @@
   :where(button, select:not(.tiao-pointer-focus)):focus-visible {
   outline: 1.5px solid var(--tiao-focus);
   outline-offset: 1px;
+}
+/* beat any page-level :focus-visible rule when a select is opened by pointer */
+.tiao-pane select.tiao-pointer-focus:focus,
+.tiao-pane select.tiao-pointer-focus:focus-visible {
+  outline: none;
 }
 :where(.tiao-pane, .tiao-dock) input {
   outline: none;
@@ -1033,15 +1091,26 @@
   font-variation-settings: var(--tiao-font-mono-settings);
   font-size: var(--tiao-font-size-mono);
 }
-.tiao-pane .tiao-pane-title,
-.tiao-pane .tiao-folder-heading {
-  color: var(--tiao-fg-strong);
+.tiao-pane .tiao-pane-title {
+  color: var(--tiao-fg);
+  font-size: calc(var(--tiao-font-size) + 0.5px);
+  font-weight: 500;
 }
 .tiao-pane .tiao-folder-heading {
-  font-weight: 600;
+  color: var(--tiao-fg);
+  font-weight: 450;
+}
+.tiao-pane .tiao-folder .tiao-folder .tiao-folder-heading {
+  color: var(--tiao-fg-strong);
+}
+.tiao-pane .tiao-folder .tiao-folder .tiao-folder .tiao-folder-heading {
+  color: var(--tiao-fg-muted);
 }
 .tiao-pane .tiao-label {
   color: var(--tiao-fg-muted);
+}
+.tiao-pane .tiao-folder .tiao-folder .tiao-label {
+  color: color-mix(in srgb, var(--tiao-fg-muted) 80%, var(--tiao-fg-soft));
 }
 .tiao-pane
   :where(.tiao-num-input, .tiao-text-input, .tiao-select, .tiao-color-text, .tiao-monitor-text) {
@@ -1131,8 +1200,8 @@
   padding-right: var(--tiao-tree-pad);
 }
 .tiao-titlebar-btn {
-  width: calc(var(--tiao-titlebar-height) - 10px);
-  height: calc(var(--tiao-titlebar-height) - 10px);
+  width: calc(var(--tiao-icon-size) + 8px);
+  height: calc(var(--tiao-icon-size) + 8px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1224,7 +1293,7 @@
   overflow-y: auto;
   overscroll-behavior: none;
 }
-/* floating panes never grow past the window height either */
+/* floating panes never grow past the window height */
 .tiao-pane.tiao-floating > .tiao-pane-body > .tiao-pane-clip {
   max-height: min(
     calc(var(--tiao-max-height) - var(--tiao-titlebar-height)),
@@ -1350,6 +1419,11 @@
   padding-inline-start: 9px;
   background-position: 0 50%;
   background-size: 4px 4px;
+}
+/* settings menus drive UI chrome rather than app values, so omit override dots */
+.tiao-pane-menu .tiao-row-changed > .tiao-label {
+  padding-inline-start: 0;
+  background-size: 0 0;
 }
 .tiao-control {
   flex: 1;
@@ -1703,16 +1777,26 @@
   inset: 0;
   /* clip-path draws the fill without layout: round matches --tiao-radius-sm
      in bouba and goes square in kiki / pinned full-row sliders */
-  background: var(--tiao-fill);
+  background: color-mix(in srgb, var(--tiao-fill) 52%, transparent);
+  transition: background 0.22s ease;
   pointer-events: none;
+}
+.tiao-row:hover .tiao-slider-fill,
+.tiao-slider:hover .tiao-slider-fill,
+.tiao-row.tiao-row-active .tiao-slider-fill,
+.tiao-number.tiao-slider-dragging .tiao-slider-fill,
+.tiao-number:has(.tiao-scrub-dragging) .tiao-slider-fill,
+.tiao-row:has(:focus-visible) .tiao-slider-fill {
+  background: var(--tiao-fill);
 }
 /* handlebars live on a sibling overlay so they paint above the fill and
    position against the track. Once measured, slider.ts moves them via
-   transform (zero layout); clamp keeps them right before ResizeObserver runs. */
+   translate (zero layout) so independent scale animates in place. */
 .tiao-slider-handles {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .tiao-slider-handles::after,
 .tiao-interval .tiao-slider-handles::before {
@@ -1724,10 +1808,12 @@
   margin-top: calc(var(--tiao-handle-height) / -2);
   border-radius: 1px;
   background: var(--tiao-fg-dim);
-  opacity: 0.8;
+  opacity: 0.45;
+  scale: 1 1;
   transition:
-    background 0.12s ease,
-    opacity 0.12s ease;
+    background 0.22s ease,
+    opacity 0.22s ease,
+    scale 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .tiao-slider-handles::after {
   left: clamp(
@@ -1745,11 +1831,11 @@
 }
 .tiao-slider-handles.tiao-measured::after {
   left: 0;
-  transform: translate3d(var(--tiao-handle-end-x, 0px), 0, 0);
+  translate: var(--tiao-handle-end-x, 0px) 0 0;
 }
 .tiao-interval .tiao-slider-handles.tiao-measured::before {
   left: 0;
-  transform: translate3d(var(--tiao-handle-start-x, 0px), 0, 0);
+  translate: var(--tiao-handle-start-x, 0px) 0 0;
 }
 /* promote only the active slider's moving parts during drag so it never
    dirties the glass pane's backing layer */
@@ -1772,6 +1858,10 @@
 .tiao-number:has(.tiao-scrub-dragging) .tiao-slider-handles::before {
   background: var(--tiao-accent);
   opacity: 1;
+}
+.tiao-number.tiao-slider-dragging .tiao-slider-handles::after,
+.tiao-number.tiao-slider-dragging .tiao-slider-handles::before {
+  scale: 1.25 1.06;
 }
 /* value fields overlay the track (beating .tiao-scrub's relative width:100%);
    single sliders keep the value on the right, intervals use both edges.
@@ -1812,7 +1902,7 @@
   inherits: false;
   initial-value: 1;
 }
-.tiao-number > :is(.tiao-slider-num, .tiao-slider-label, .tiao-interval-min, .tiao-interval-max) {
+.tiao-number > :is(.tiao-slider-num, .tiao-interval-min, .tiao-interval-max) {
   translate: calc(
     (var(--tiao-readout-shift, 0px) + var(--tiao-readout-offset, 0px)) *
     var(--tiao-readout-reveal, 1)
@@ -1992,6 +2082,9 @@
   transition:
     color 0.12s ease,
     background 0.12s ease;
+}
+.tiao-row-toolbar-btn[hidden] {
+  display: none;
 }
 .tiao-row-toolbar-btn .tiao-icon {
   width: calc(var(--tiao-icon-size) + 2px);
@@ -2468,11 +2561,42 @@
   background: var(--tiao-bg-solid);
   border-radius: calc(var(--tiao-radius-sm) + 2px);
   box-shadow: var(--tiao-shadow-popup);
+  transform-origin: top right;
+}
+.tiao-popup.tiao-popup-above {
+  transform-origin: bottom right;
+}
+.tiao-popup.tiao-popup-left {
+  transform-origin: top left;
+}
+.tiao-popup.tiao-popup-above.tiao-popup-left {
+  transform-origin: bottom left;
 }
 .tiao-popup.tiao-open {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  animation: tiao-popup-in 0.14s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.tiao-popup.tiao-popup-above.tiao-open {
+  animation-name: tiao-popup-in-above;
+}
+@keyframes tiao-popup-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+}
+@keyframes tiao-popup-in-above {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tiao-popup.tiao-open {
+    animation: none;
+  }
 }
 
 /* ---- color ---- */
@@ -2511,14 +2635,14 @@
   background: var(--tiao-surface-hover);
 }
 .tiao-color-picker {
-  width: 168px;
+  width: max(236px, calc(var(--tiao-font-size-mono) * 26));
 }
 .tiao-color-mode {
   display: flex;
   gap: 4px;
 }
 .tiao-color-mode .tiao-select-wrap {
-  width: 76px;
+  width: calc(var(--tiao-font-size-mono) * 3.2 + 30px);
   flex: none;
 }
 .tiao-color-mode .tiao-color-text {
@@ -2527,7 +2651,7 @@
 }
 .tiao-color-sv {
   position: relative;
-  height: 110px;
+  height: 128px;
   contain: strict;
   border-radius: var(--tiao-radius-sm);
   cursor: crosshair;
@@ -2536,7 +2660,7 @@
 /* OKLCH lightness x chroma plane; faded out-of-gamut colors + white cutoff */
 .tiao-color-ok {
   position: relative;
-  height: 110px;
+  height: 128px;
   contain: strict;
   border-radius: var(--tiao-radius-sm);
   background: var(--tiao-surface);
@@ -2731,66 +2855,401 @@
   top: 3px;
 }
 
-/* ---- pins: featured values stacked at the bottom center of the page (see
-   pins.ts). Each card is a one-row pane, centered on whatever the docked
-   sidebar leaves of the page ---- */
+/* ---- pins: featured values anchored on the page (see pins.ts). Each card is
+   a one-row pane, defaulting to bottom-center on whatever the docked sidebar
+   leaves of the page ---- */
 .tiao-pins {
   /* how far it rises to clear the drawer controls */
   --tiao-pins-lift: 0px;
+  --tiao-pins-edge-x: 16px;
+  --tiao-pins-edge-top: 16px;
+  --tiao-pins-edge-bottom: calc(env(safe-area-inset-bottom) + 32px + var(--tiao-pins-lift));
 
   position: fixed;
-  left: var(--tiao-dock-inset-start);
-  right: var(--tiao-dock-inset-end);
-  bottom: calc(env(safe-area-inset-bottom) + 32px + var(--tiao-pins-lift));
-  z-index: 9998;
+  /* above panes, notch, search, and page chrome; below body-portaled toolbars/overlays */
+  z-index: 2147483645;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
+  max-width: calc(100% - 32px);
   /* the gaps beside and between cards stay clickable for the page */
   pointer-events: none;
-  transition: bottom 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+  transition:
+    bottom 0.28s cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 0.22s ease;
+}
+/* 9 anchor placements (default: bottom-center). The stack always hugs its
+   cards, so their width never changes between anchored and dragged */
+.tiao-pins[data-tiao-anchor="bottom-center"],
+.tiao-pins:not([data-tiao-anchor]):not([style*="left:"]) {
+  left: calc(
+    var(--tiao-dock-inset-start) +
+    (100% - var(--tiao-dock-inset-start) - var(--tiao-dock-inset-end)) /
+    2
+  );
+  bottom: var(--tiao-pins-edge-bottom);
+  translate: -50% 0;
+}
+.tiao-pins[data-tiao-anchor="bottom-left"] {
+  left: calc(var(--tiao-dock-inset-start) + var(--tiao-pins-edge-x));
+  bottom: var(--tiao-pins-edge-bottom);
+  align-items: flex-start;
+}
+.tiao-pins[data-tiao-anchor="bottom-right"] {
+  right: calc(var(--tiao-dock-inset-end) + var(--tiao-pins-edge-x));
+  bottom: var(--tiao-pins-edge-bottom);
+  align-items: flex-end;
+}
+.tiao-pins[data-tiao-anchor="top-center"] {
+  left: calc(
+    var(--tiao-dock-inset-start) +
+    (100% - var(--tiao-dock-inset-start) - var(--tiao-dock-inset-end)) /
+    2
+  );
+  top: 48px;
+  translate: -50% 0;
+}
+.tiao-pins[data-tiao-anchor="top-left"] {
+  left: calc(var(--tiao-dock-inset-start) + var(--tiao-pins-edge-x));
+  top: var(--tiao-pins-edge-top);
+  align-items: flex-start;
+}
+.tiao-pins[data-tiao-anchor="top-right"] {
+  right: calc(var(--tiao-dock-inset-end) + var(--tiao-pins-edge-x));
+  top: var(--tiao-pins-edge-top);
+  align-items: flex-end;
+}
+.tiao-pins[data-tiao-anchor="left-center"] {
+  left: calc(var(--tiao-dock-inset-start) + var(--tiao-pins-edge-x));
+  top: 50%;
+  translate: 0 -50%;
+  align-items: flex-start;
+}
+.tiao-pins[data-tiao-anchor="right-center"] {
+  right: calc(var(--tiao-dock-inset-end) + var(--tiao-pins-edge-x));
+  top: 50%;
+  translate: 0 -50%;
+  align-items: flex-end;
+}
+.tiao-pins[data-tiao-anchor="center"] {
+  left: calc(
+    var(--tiao-dock-inset-start) +
+    (100% - var(--tiao-dock-inset-start) - var(--tiao-dock-inset-end)) /
+    2
+  );
+  top: 50%;
+  translate: -50% -50%;
+}
+.tiao-pins.tiao-pins-dragging {
+  transition: none;
+  user-select: none;
+}
+.tiao-pins.tiao-pins-settling {
+  transition:
+    left 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    top 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+/* auto-dim: quiet at rest over the scene, crisp as soon as hovered or interacted with */
+.tiao-pins[data-tiao-pins-autodim]:not(
+    :hover,
+    :focus-within,
+    .tiao-pins-dragging,
+    :has(.tiao-pane-active)
+  ) {
+  opacity: 0.56;
 }
 /* a bottom-corner row of drawer buttons (44px tall) would sit under the stack */
 :root[data-tiao-drawer-bottom] .tiao-pins:not(.tiao-pins-rooted) {
   --tiao-pins-lift: 44px;
 }
 /* the open drawer pushes the page up, and the stack rides on its top edge */
-:root[data-tiao-drawer-open] .tiao-pins:not(.tiao-pins-rooted) {
+:root[data-tiao-drawer-open] .tiao-pins:not(.tiao-pins-rooted)[data-tiao-anchor^="bottom"] {
   bottom: calc(var(--tiao-drawer-height) + 32px + var(--tiao-pins-lift));
 }
-/* a rooted namespace's cards (Pane.namespace) sit at the bottom center of its element */
+/* a rooted namespace's cards (Pane.namespace) sit inside its element */
 .tiao-pins.tiao-pins-rooted {
+  --tiao-pins-edge-bottom: 16px;
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 16px;
+}
+.tiao-pins.tiao-pins-rooted[data-tiao-anchor="bottom-center"],
+.tiao-pins.tiao-pins-rooted[data-tiao-anchor="top-center"],
+.tiao-pins.tiao-pins-rooted[data-tiao-anchor="center"] {
+  left: 50%;
+}
+.tiao-pins.tiao-pins-rooted[data-tiao-anchor="bottom-left"],
+.tiao-pins.tiao-pins-rooted[data-tiao-anchor="top-left"],
+.tiao-pins.tiao-pins-rooted[data-tiao-anchor="left-center"] {
+  left: var(--tiao-pins-edge-x);
+}
+.tiao-pins.tiao-pins-rooted[data-tiao-anchor="bottom-right"],
+.tiao-pins.tiao-pins-rooted[data-tiao-anchor="top-right"],
+.tiao-pins.tiao-pins-rooted[data-tiao-anchor="right-center"] {
+  right: var(--tiao-pins-edge-x);
 }
 /* centered on what its sidebar leaves of the element */
-.tiao-docked > .tiao-pins.tiao-pins-rooted {
-  left: var(--tiao-dock-inset-start);
-  right: var(--tiao-dock-inset-end);
+.tiao-docked > .tiao-pins.tiao-pins-rooted[data-tiao-anchor="bottom-center"],
+.tiao-docked > .tiao-pins.tiao-pins-rooted[data-tiao-anchor="top-center"],
+.tiao-docked > .tiao-pins.tiao-pins-rooted[data-tiao-anchor="center"] {
+  left: calc(
+    var(--tiao-dock-inset-start) +
+    (100% - var(--tiao-dock-inset-start) - var(--tiao-dock-inset-end)) /
+    2
+  );
 }
-.tiao-pane.tiao-pin {
-  --tiao-pin-radius: 10px;
-  width: min(272px, 100% - 32px);
-  border-radius: var(--tiao-pin-radius);
-  /* a pane's deep shadow would pool between stacked cards; these sit just above the page */
+
+/* the stack's drag handle, centered above it, or below when it sits at the top */
+.tiao-pins-grip {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  translate: -50% 0;
+  display: none;
+  width: 28px;
+  height: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.28);
+  cursor: grab;
+  opacity: 0;
+  scale: 0.85 1;
+  pointer-events: auto;
+  transition:
+    opacity 0.24s ease,
+    background 0.18s ease,
+    scale 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+/* a larger hit area, which also keeps the stack hovered on the way to the handle */
+.tiao-pins-grip::before {
+  content: "";
+  position: absolute;
+  inset: -10px -14px -10px;
+}
+.tiao-pins-grip:hover {
+  background: rgba(128, 128, 128, 0.5);
+}
+.tiao-pins-grip:active {
+  cursor: grabbing;
+  background: rgba(128, 128, 128, 0.68);
+}
+.tiao-pins > .tiao-pins-grip {
+  display: block;
+}
+.tiao-pins:is(:hover, .tiao-pins-dragging) > .tiao-pins-grip {
+  opacity: 1;
+  scale: 1 1;
+}
+.tiao-pins[data-tiao-grip-bottom] > .tiao-pins-grip {
+  top: auto;
+  bottom: -10px;
+}
+
+/* where the stack will settle, shown while dragging near an anchor */
+.tiao-pins-snap-guide {
+  position: fixed;
+  z-index: 2147483644;
+  border-radius: 12px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.36);
+  background: rgba(255, 255, 255, 0.06);
+  pointer-events: none;
+  transition:
+    left 0.14s ease,
+    top 0.14s ease;
+}
+.tiao-pins-snap-guide.tiao-pins-rooted {
+  position: absolute;
+}
+
+/* layout: horizontal shelf / bar */
+.tiao-pins[data-tiao-pins-layout="horizontal"] {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.tiao-pins[data-tiao-pins-layout="horizontal"][data-tiao-anchor$="-left"] {
+  justify-content: flex-start;
+}
+.tiao-pins[data-tiao-pins-layout="horizontal"][data-tiao-anchor$="-right"] {
+  justify-content: flex-end;
+}
+.tiao-pins[data-tiao-pins-layout="horizontal"] > .tiao-pane.tiao-pin {
+  width: auto;
+  min-width: 112px;
+  max-width: 240px;
+}
+.tiao-pins[data-tiao-pins-layout="horizontal"] > .tiao-pane.tiao-pin:has(> .tiao-row-full) {
+  width: 212px;
+}
+
+/* no-gap merged look for both vertical and horizontal layouts */
+.tiao-pins[data-tiao-pins-merged] {
+  gap: 0;
+}
+.tiao-pins[data-tiao-pins-merged] > .tiao-pane.tiao-pin {
+  border-radius: 0;
+  box-shadow: 0 0 0 1px var(--tiao-border);
+}
+.tiao-pins[data-tiao-pins-merged] > .tiao-pane.tiao-pin .tiao-row-full .tiao-slider {
+  border-radius: inherit;
+}
+.tiao-pins[data-tiao-pins-merged]:not([data-tiao-pins-layout="horizontal"])
+  > .tiao-pane.tiao-pin.tiao-pin-first {
+  border-top-left-radius: var(--tiao-pin-radius);
+  border-top-right-radius: var(--tiao-pin-radius);
+}
+.tiao-pins[data-tiao-pins-merged]:not([data-tiao-pins-layout="horizontal"])
+  > .tiao-pane.tiao-pin.tiao-pin-last {
+  border-bottom-left-radius: var(--tiao-pin-radius);
+  border-bottom-right-radius: var(--tiao-pin-radius);
   box-shadow:
     0 0 0 1px var(--tiao-border),
-    var(--tiao-shadow-raised);
+    var(--tiao-pin-shadow);
+}
+.tiao-pins[data-tiao-pins-merged]:not([data-tiao-pins-layout="horizontal"])
+  > .tiao-pane.tiao-pin:not(.tiao-pin-first) {
+  margin-top: -1px;
+}
+.tiao-pins[data-tiao-pins-merged][data-tiao-pins-layout="horizontal"]
+  > .tiao-pane.tiao-pin.tiao-pin-first {
+  border-top-left-radius: var(--tiao-pin-radius);
+  border-bottom-left-radius: var(--tiao-pin-radius);
+}
+.tiao-pins[data-tiao-pins-merged][data-tiao-pins-layout="horizontal"]
+  > .tiao-pane.tiao-pin.tiao-pin-last {
+  border-top-right-radius: var(--tiao-pin-radius);
+  border-bottom-right-radius: var(--tiao-pin-radius);
+}
+.tiao-pins[data-tiao-pins-merged][data-tiao-pins-layout="horizontal"]
+  > .tiao-pane.tiao-pin:not(.tiao-pin-first) {
+  margin-left: -1px;
+}
+
+/* size: S (compact), M (default), L (large) */
+.tiao-pins[data-tiao-pins-size="s"] > .tiao-pane.tiao-pin {
+  --tiao-pin-radius: 8px;
+  width: clamp(232px, 16vw, 272px);
+  max-width: 100%;
+}
+.tiao-pins[data-tiao-pins-layout="horizontal"][data-tiao-pins-size="s"] > .tiao-pane.tiao-pin {
+  width: auto;
+  min-width: 96px;
+}
+.tiao-pins[data-tiao-pins-layout="horizontal"][data-tiao-pins-size="s"]
+  > .tiao-pane.tiao-pin:has(> .tiao-row-full) {
+  width: 184px;
+}
+.tiao-pins[data-tiao-pins-size="s"] > .tiao-pane.tiao-pin > .tiao-row {
+  --tiao-font-size: 12px;
+  --tiao-font-size-mono: 12px;
+  --tiao-row-height: 32px;
+  --tiao-row-pad-x: 10px;
+  --tiao-icon-size: 12px;
+  --tiao-gap: 8px;
+  --tiao-pin-check-radius: 5px;
+  --tiao-pin-check-inset: 3px;
+  --tiao-pin-check-fill-radius: 2.5px;
+}
+.tiao-pins[data-tiao-pins-size="l"] > .tiao-pane.tiao-pin {
+  --tiao-pin-radius: 12px;
+  width: clamp(320px, 24vw, 380px);
+  max-width: 100%;
+}
+.tiao-pins[data-tiao-pins-layout="horizontal"][data-tiao-pins-size="l"] > .tiao-pane.tiao-pin {
+  width: auto;
+  min-width: 132px;
+  max-width: 280px;
+}
+.tiao-pins[data-tiao-pins-layout="horizontal"][data-tiao-pins-size="l"]
+  > .tiao-pane.tiao-pin:has(> .tiao-row-full) {
+  width: 256px;
+}
+.tiao-pins[data-tiao-pins-size="l"] > .tiao-pane.tiao-pin > .tiao-row {
+  --tiao-font-size: 15px;
+  --tiao-font-size-mono: 15px;
+  --tiao-row-height: 48px;
+  --tiao-row-pad-x: 14px;
+  --tiao-icon-size: 15px;
+  --tiao-gap: 12px;
+  --tiao-pin-check-radius: 7px;
+  --tiao-pin-check-inset: 4px;
+  --tiao-pin-check-fill-radius: 3.5px;
+}
+
+/* mini featured settings popover portaled to body */
+.tiao-pane-menu.tiao-pins-settings {
+  position: fixed;
+  z-index: 2147483646;
+  width: 214px;
+  left: auto;
+  right: auto;
+  top: auto;
+  margin: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.tiao-pane-menu.tiao-pins-settings > .tiao-pane {
+  background: var(--tiao-bg-solid);
+  box-shadow: var(--tiao-shadow-popup);
+}
+
+.tiao-pane.tiao-pin {
+  --tiao-pin-radius: 10px;
+  position: relative;
+  z-index: 0;
+  /* 272px up to a 1360px viewport, then grows to 320px by 1600px */
+  width: clamp(272px, 20vw, 320px);
+  max-width: 100%;
+  border-radius: var(--tiao-pin-radius);
+  /* crisp hairline + soft ambient elevation */
+  box-shadow:
+    0 0 0 1px var(--tiao-border),
+    var(--tiao-pin-shadow);
   pointer-events: auto;
-  will-change: transform;
+}
+.tiao-pane.tiao-pin.tiao-pin-in {
+  animation: tiao-pin-in 0.12s ease-out;
+}
+@keyframes tiao-pin-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tiao-pane.tiao-pin.tiao-pin-in {
+    animation: none;
+  }
+  .tiao-pins.tiao-pins-settling {
+    transition: none;
+  }
+}
+.tiao-pane.tiao-pin.tiao-pin-reordering {
+  z-index: 2;
+  opacity: 0.92;
+  cursor: grabbing;
+  box-shadow:
+    0 0 0 1.5px var(--tiao-accent),
+    var(--tiao-pin-shadow);
 }
 /* a card whose popup is open stacks above its sibling cards */
 .tiao-pane.tiao-pin.tiao-pane-active {
   z-index: 1;
 }
-/* frostier than a pane, since a card floats over the scene on its own */
+/* frostier than a pane, with a subtle specular top rim on the glass layer */
 .tiao-pane.tiao-pin.tiao-glass {
   --tiao-bg: color-mix(in srgb, var(--tiao-bg-solid) var(--tiao-pin-glass-mix), transparent);
-  --tiao-backdrop-filter: blur(24px) saturate(1.6);
+  --tiao-backdrop-filter: blur(12px) saturate(1.3);
 }
+.tiao-pane.tiao-pin.tiao-glass::before {
+  box-shadow: inset 0 1px 0 var(--tiao-pin-rim);
+}
+.tiao-pane.tiao-pin.tiao-glass > .tiao-select-menu {
+  background: var(--tiao-bg);
+  backdrop-filter: var(--tiao-backdrop-filter);
+  -webkit-backdrop-filter: var(--tiao-backdrop-filter);
+}
+
 /* larger and in the heading face rather than mono. Labels and values sit the
    row padding in from the card's edges in every card, and a slider's track is
    the whole card. Sized on the row, so the card's popups (a color picker's
@@ -2813,7 +3272,21 @@
   --tiao-pin-item: calc(var(--tiao-control-height) * 0.6);
   --tiao-pin-item-inset: calc((var(--tiao-row-height) - var(--tiao-pin-item)) / 2);
   --tiao-pin-item-radius: max(0px, var(--tiao-pin-radius) - var(--tiao-pin-item-inset));
+  justify-content: space-between;
   font-size: var(--tiao-font-size);
+}
+/* prioritize showing the full label; values yield first down to a 4ch floor */
+.tiao-pin > .tiao-row > .tiao-label {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.tiao-pin > .tiao-row > .tiao-control {
+  flex: 1 999 auto;
+  min-width: 4ch;
+}
+.tiao-pin > .tiao-row > .tiao-control:has(> :is(.tiao-check, .tiao-color)) {
+  flex: 0 0 auto;
+  min-width: 0;
 }
 .tiao-pin .tiao-row::before {
   display: none;
@@ -2823,24 +3296,62 @@
 .tiao-angle-label {
   color: var(--tiao-fg-muted);
 }
+.tiao-pin :is(.tiao-label, .tiao-slider-label, .tiao-angle-label) {
+  color: var(--tiao-fg);
+  font-weight: 500;
+}
 /* a card reads as a title, so its label starts with a capital */
 :is(.tiao-pin .tiao-label, .tiao-slider-label, .tiao-angle-label)::first-letter {
   text-transform: uppercase;
 }
 .tiao-pane.tiao-pin :where(.tiao-num-input, .tiao-text-input, .tiao-select, .tiao-color-text) {
-  color: var(--tiao-fg-soft);
+  color: var(--tiao-fg-muted);
+}
+/* pinned monitors read like crisp stat tiles */
+.tiao-pane.tiao-pin .tiao-monitor-text {
+  color: var(--tiao-fg);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 /* fields read as plain text until they're being typed in; selects never take a fill */
-.tiao-pin .tiao-row :is(.tiao-num-input, .tiao-text-input):not(:focus),
-.tiao-pin .tiao-row .tiao-select {
+.tiao-pin > .tiao-row :is(.tiao-num-input, .tiao-text-input):not(:focus),
+.tiao-pin > .tiao-row .tiao-select {
   background: transparent;
 }
-/* pinned dropdowns align flush with the card's right padding; the chevron sits at
-   that edge and slides in on hover, pushing the label cleanly to the left */
-.tiao-pin .tiao-select {
-  padding: 0 calc(var(--tiao-icon-size) + 4px) 0 6px;
+/* pinned dropdowns hug their label width (no dead hit area to the left), align
+   flush with the card's right padding, and show a subtle hover pill around just
+   the value + caret */
+.tiao-pin > .tiao-row .tiao-select-wrap {
+  position: relative;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
 }
-.tiao-pin .tiao-select-wrap > .tiao-icon-chevron {
+.tiao-pin > .tiao-row .tiao-select-wrap::before {
+  content: "";
+  position: absolute;
+  inset: -4px -6px;
+  border-radius: 6px;
+  background: var(--tiao-hover);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.tiao-pin > .tiao-row .tiao-select-wrap:hover::before,
+.tiao-pin > .tiao-row.tiao-row-active .tiao-select-wrap::before {
+  opacity: 1;
+}
+.tiao-pin > .tiao-row .tiao-select {
+  position: relative;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 calc(var(--tiao-icon-size) + 4px) 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  field-sizing: content;
+}
+.tiao-pin > .tiao-row .tiao-select-wrap > .tiao-icon-chevron {
   right: 0;
 }
 .tiao-pin
@@ -2854,7 +3365,7 @@
   height: var(--tiao-pin-item);
 }
 .tiao-pin :is(.tiao-check, .tiao-point-pad-toggle) {
-  border-radius: var(--tiao-pin-item-radius);
+  border-radius: var(--tiao-pin-check-radius, 6px);
 }
 /* an outline rather than a filled chip, so the on state is the only fill */
 .tiao-pin .tiao-check {
@@ -2862,29 +3373,35 @@
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--tiao-fg) 22%, transparent);
 }
 .tiao-pin .tiao-check::after {
-  border-radius: max(0px, var(--tiao-pin-item-radius) - 4px);
+  inset: var(--tiao-pin-check-inset, 3.5px);
+  border-radius: var(--tiao-pin-check-fill-radius, 3px);
 }
-.tiao-pin .tiao-color {
-  justify-content: flex-end;
-  gap: 6px;
-}
-.tiao-pin .tiao-color-text {
-  flex: 0 1 auto;
+/* pinned colors show only the swatch circle; the popup still carries the text field */
+.tiao-pin > .tiao-row .tiao-color {
   width: auto;
-  padding: 0;
-  background: none;
-  field-sizing: content;
+  justify-content: flex-end;
+}
+.tiao-pin > .tiao-row .tiao-color-text {
+  display: none;
 }
 .tiao-pin .tiao-slider {
   --tiao-handle-size: 3px;
   --tiao-handle-inset: 7px;
 }
-/* in the accent at rest too, which a pane's handlebars only wear while hovered */
+/* quiet neutral handle at rest; takes the accent on hover or drag */
 .tiao-pane.tiao-pin .tiao-slider-handles::after,
 .tiao-pane.tiao-pin .tiao-slider-handles::before {
   border-radius: 2px;
-  background: var(--tiao-accent);
+  background: color-mix(in srgb, var(--tiao-fg) 36%, transparent);
   opacity: 1;
+}
+.tiao-pane.tiao-pin
+  .tiao-row-full:is(:hover, .tiao-row-active, :has(:focus-visible))
+  .tiao-slider-handles::after,
+.tiao-pane.tiao-pin
+  .tiao-row-full:is(:hover, .tiao-row-active, :has(:focus-visible))
+  .tiao-slider-handles::before {
+  background: var(--tiao-accent);
 }
 .tiao-pin .tiao-row-full {
   padding: 0;
@@ -2898,19 +3415,22 @@
   border-radius: var(--tiao-pin-radius);
   background: none;
 }
-/* a pinned slider's quarter marks (number.ts), under the fill and shown with the handle */
+/* a pinned slider's quarter marks (number.ts), subtle on hover and drag */
 .tiao-slider-ticks {
   --tiao-tick-width: 2px;
   --tiao-tick-length: 10px;
-  --tiao-tick-color: color-mix(in srgb, var(--tiao-fg) 18%, transparent);
+  --tiao-tick-color: color-mix(in srgb, var(--tiao-fg) 10%, transparent);
   position: absolute;
   inset: 0;
   opacity: 0;
-  transition: opacity 0.12s ease;
+  transition: opacity 0.24s ease;
   pointer-events: none;
 }
 .tiao-row:is(:hover, .tiao-row-active, :has(:focus-visible)) .tiao-slider-ticks {
   opacity: 1;
+}
+.tiao-row.tiao-row-active .tiao-slider-ticks {
+  --tiao-tick-color: color-mix(in srgb, var(--tiao-fg) 15%, transparent);
 }
 .tiao-slider-tick {
   position: absolute;
@@ -2920,19 +3440,26 @@
   margin: calc(var(--tiao-tick-length) / -2) 0 0 calc(var(--tiao-tick-width) / -2);
   border-radius: calc(var(--tiao-tick-width) / 2);
   background: var(--tiao-tick-color);
+  transition: background 0.22s ease;
 }
-/* subtle at rest, stronger while the slider is in use; square where it ends, since the
-   track's rounding already clips where it starts */
+/* subtle at rest; smooth lift on hover and quiet accent whisper while sliding */
 .tiao-pin .tiao-row-full .tiao-slider-fill {
   --tiao-fill-radius: 0px;
-  background: color-mix(in srgb, var(--tiao-fg) 7%, transparent);
-  transition: background 0.12s ease;
+  background: color-mix(in srgb, var(--tiao-fg) 4.5%, transparent);
+  transition: background 0.24s ease;
 }
-.tiao-pin .tiao-row-full:is(:hover, .tiao-row-active) .tiao-slider-fill {
-  background: color-mix(in srgb, var(--tiao-fg) 14%, transparent);
+.tiao-pin .tiao-row-full:hover .tiao-slider-fill {
+  background: color-mix(in srgb, var(--tiao-fg) 10%, transparent);
+}
+.tiao-pin .tiao-row-full.tiao-row-active .tiao-slider-fill {
+  background: color-mix(
+    in srgb,
+    var(--tiao-accent) 6%,
+    color-mix(in srgb, var(--tiao-fg) 10%, transparent)
+  );
 }
 .tiao-pin .tiao-row-full .tiao-slider-handles {
-  transition: opacity 0.12s ease;
+  transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .tiao-pin .tiao-row-full .tiao-num-input {
   height: 100%;
@@ -3096,7 +3623,7 @@
   inset: 2px;
   border-radius: max(0px, var(--tiao-radius-sm) - var(--tiao-card-item-inset) - 2px);
 }
-/* a pinned slider's label, at the left end of its track */
+/* a pinned or full-width slider's label, steady at the left end of its track */
 .tiao-slider-label {
   position: absolute;
   top: 0;
@@ -3109,6 +3636,21 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+.tiao-pin .tiao-slider-label {
+  max-width: calc(100% - 4ch - var(--tiao-row-pad-x) - var(--tiao-gap));
+}
+/* when the handlebar overlaps the label: dim the label while dragging, and dim
+   the handlebar underneath the label when hovering or resting */
+.tiao-number.tiao-slider-label-overlap.tiao-slider-dragging > .tiao-slider-label {
+  opacity: 0.24;
+}
+.tiao-pane
+  .tiao-row.tiao-row-full
+  .tiao-number.tiao-slider-label-overlap:not(.tiao-slider-dragging)
+  .tiao-slider-handles::after {
+  opacity: 0.24;
 }
 
 /* ---- search: every row in every pane, found by name (see search.ts). A pane
@@ -3273,6 +3815,14 @@
     .tiao-slider-handles {
     opacity: 0;
   }
+  :is(:root[data-tiao-mode="full-width"] .tiao-pane, .tiao-pin)
+    .tiao-row-full:not(:hover, .tiao-row-active, :has(:focus-visible))
+    .tiao-slider-handles::after,
+  :is(:root[data-tiao-mode="full-width"] .tiao-pane, .tiao-pin)
+    .tiao-row-full:not(:hover, .tiao-row-active, :has(:focus-visible))
+    .tiao-slider-handles::before {
+    scale: 0.75 0.55;
+  }
   :is(:root[data-tiao-mode] .tiao-pane, .tiao-pane.tiao-pin)
     .tiao-row:not(:hover, .tiao-row-active, :has(:focus-visible))
     :is(
@@ -3291,7 +3841,7 @@
     .tiao-select {
     padding-right: 6px;
   }
-  .tiao-pane.tiao-pin .tiao-row:not(:hover, .tiao-row-active, :has(:focus-visible)) .tiao-select {
+  .tiao-pane.tiao-pin > .tiao-row:not(:hover, .tiao-row-active, :has(:focus-visible)) .tiao-select {
     padding-right: 0;
   }
   /* a pinned dial keeps a faint disc, so it still reads as a dial */
@@ -3305,7 +3855,7 @@
   :is(:root[data-tiao-mode] .tiao-pane, .tiao-pane.tiao-pin)
     .tiao-row:not(:hover, .tiao-row-active, :has(:focus-visible))
     .tiao-number
-    > :is(.tiao-slider-num, .tiao-slider-label, .tiao-interval-min, .tiao-interval-max) {
+    > :is(.tiao-slider-num, .tiao-interval-min, .tiao-interval-max) {
     --tiao-readout-reveal: 0;
   }
 }

@@ -36,6 +36,10 @@ export interface BladeHost {
   fullWidth?: Value<boolean>
   /** which rows are pinned, by storage path; absent for panes without an id or storage */
   pinStore?: JSONStore<Record<string, boolean>>
+  /** enclosing pane's current title, so pinned card order survives same-named rows */
+  paneTitle?: () => string | undefined
+  /** false for settings menus, whose rows drive UI chrome rather than app values */
+  trackOverrides?: boolean
 }
 
 export type SettleListener = (binding: BindingApi<unknown>, from: unknown, to: unknown) => void
@@ -513,7 +517,7 @@ export class BindingApi<T> extends Item {
     }
     this.disposers.push(() => this.unmountView())
 
-    if (!this.monitor) {
+    if (!this.monitor && host.trackOverrides !== false) {
       this.disposers.push(
         this.value.subscribe(() => {
           this.element.classList.toggle('tiao-row-changed', this.overridden)
@@ -574,6 +578,7 @@ export class BindingApi<T> extends Item {
     const view = this.plugin.create({
       document: this.host.document,
       value: this.value as Value<unknown>,
+      defaultValue: this.defaultValue,
       options: this.options,
       label: this.labelText,
       featured,
@@ -693,11 +698,19 @@ export class BindingApi<T> extends Item {
     if (this.persistPath !== null) pinStore?.patch({ [this.persistPath]: v || undefined })
   }
 
+  /** internal: stable key for persisting card order within the featured stack */
+  get pinKey(): string {
+    const paneTitle = this.host.paneTitle?.()?.trim() ?? ''
+    const path = this.persistPath ?? [...sectionTitles(this.parent), this.labelText].join('/')
+    return paneTitle ? `${paneTitle}:${path}` : path
+  }
+
   /** internal: a second view of this value, drawn large in the pinned stack */
   feature(onDispose: (fn: () => void) => void): PluginView {
     return this.plugin.create({
       document: this.host.document,
       value: this.value as Value<unknown>,
+      defaultValue: this.defaultValue,
       options: this.options,
       label: this.label,
       featured: true,

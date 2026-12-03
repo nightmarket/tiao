@@ -2,7 +2,13 @@ import { h } from '../dom'
 import type { InputPlugin, PluginContext, PluginView } from '../plugin'
 import { clamp, mapRange, nudge, snap } from '../util'
 import { createScrubber } from './scrubber'
-import { bindSliderTrack, createSliderTrack, dodgeReadout, setSliderFillRange } from './slider'
+import {
+  bindSliderTrack,
+  createSliderTrack,
+  dodgeReadout,
+  setSliderFillRange,
+  trackLabelOverlap,
+} from './slider'
 
 /** where a pinned slider marks its track, in percent of the range */
 const PINNED_TICKS = [25, 50, 75]
@@ -60,32 +66,18 @@ function createSliderRow(ctx: PluginContext<number>, min: number, max: number): 
       onDispose: ctx.onDispose,
     }),
   ]
-  // pinned, the label sits inside the track at the left, and keeps clear of the handle too
+  // pinned & full-width: the label sits steady at the left of the track; dim label while
+  // dragging across it, and dim the handlebar underneath it when resting or hovering
   if (ctx.featured) {
-    track.prepend(
-      h(
-        'div',
-        'tiao-slider-ticks',
-        ...PINNED_TICKS.map((pct) => {
-          const tick = h('span', 'tiao-slider-tick')
-          tick.style.left = `${pct}%`
-          return tick
-        }),
-      ),
-    )
+    const tickEls = PINNED_TICKS.map((pct) => {
+      const tick = h('span', 'tiao-slider-tick')
+      tick.style.left = `${pct}%`
+      return tick
+    })
+    track.prepend(h('div', 'tiao-slider-ticks', ...tickEls))
     const label = h('span', 'tiao-slider-label', ctx.label)
     el.append(label)
-    dodges.push(
-      dodgeReadout({
-        el,
-        track,
-        readout: label,
-        text: label,
-        side: 'start',
-        handle: 'end',
-        onDispose: ctx.onDispose,
-      }),
-    )
+    dodges.push(trackLabelOverlap({ el, track, label, onDispose: ctx.onDispose }))
   }
   const render = (v: number) => {
     const pct = clamp(mapRange(v, min, max, 0, 100), 0, 100)

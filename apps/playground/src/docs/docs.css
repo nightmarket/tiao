@@ -921,3 +921,87 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ---- landing intro: fullscreen, zoom out to the window, then the page fades in.
+   Only transform and opacity animate ---- */
+
+.docs-window-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: calc(var(--docs-window-radius) - var(--docs-window-inset));
+  background: #000;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+html[data-docs-intro] {
+  overflow-x: clip;
+}
+
+html[data-docs-intro="fullscreen"] .docs-window-veil {
+  visibility: visible;
+  will-change: opacity;
+}
+
+/* the window's frame and lights stay drawn throughout, so they're there as it zooms out */
+html[data-docs-intro="fullscreen"] .docs-stage > .docs-window,
+html[data-docs-intro="zooming"] .docs-stage > .docs-window {
+  z-index: 50;
+  will-change: transform;
+}
+
+/* the notch and pane fade in during the zoom */
+html[data-docs-intro="fullscreen"] .docs-stage
+  .docs-window-view
+  > :not(.docs-window-screen, .docs-window-veil) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+html[data-docs-intro="zooming"]
+  .docs-stage
+  .docs-window-view
+  > :not(.docs-window-screen, .docs-window-veil),
+html[data-docs-intro="stagger"]
+  .docs-stage
+  .docs-window-view
+  > :not(.docs-window-screen, .docs-window-veil) {
+  transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1) 0.25s;
+}
+
+html[data-docs-intro="zooming"]
+  .docs-stage
+  .docs-window-view
+  > :not(.docs-window-screen, .docs-window-veil) {
+  pointer-events: none;
+}
+
+html[data-docs-intro="fullscreen"]
+  :is(.docs-stage-header, .docs-install, .docs-corner, .docs-nav, .docs-main, .docs-footer),
+html[data-docs-intro="zooming"]
+  :is(.docs-stage-header, .docs-install, .docs-corner, .docs-nav, .docs-main, .docs-footer) {
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+}
+
+/* title, then install, then the rest of the page */
+html[data-docs-intro="stagger"] .docs-stage-header {
+  transition:
+    opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-docs-intro="stagger"] .docs-install {
+  transition:
+    opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1) 0.12s,
+    transform 0.48s cubic-bezier(0.22, 1, 0.36, 1) 0.12s;
+}
+
+html[data-docs-intro="stagger"] :is(.docs-corner, .docs-nav, .docs-main, .docs-footer) {
+  transition:
+    opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.22s,
+    transform 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.22s;
+}

@@ -28,15 +28,35 @@ export function createPopup(
     // measure while open (display:flex) so height/width are real
     const height = popup.offsetHeight
     const width = popup.offsetWidth || rect.width
+    const viewportWidth = doc.defaultView?.innerWidth ?? Infinity
     const viewportHeight = doc.defaultView?.innerHeight ?? Infinity
     const spaceBelow = viewportHeight - rect.bottom - gap
     const spaceAbove = rect.top - gap
     const openAbove = height > spaceBelow && spaceAbove > spaceBelow
+    popup.classList.toggle('tiao-popup-above', openAbove)
     popup.style.top = openAbove
       ? `${rect.top - paneRect.top - height - gap}px`
       : `${rect.bottom - paneRect.top + gap}px`
-    // right-align to the anchor
-    popup.style.left = `${Math.max(4, rect.right - paneRect.left - width)}px`
+    // prefer right-aligned to the anchor; mirror left-aligned when right-aligning would clip left
+    const margin = 8
+    const rightAlignedViewport = rect.right - width
+    const leftAlignedViewport = rect.left
+    const openLeft =
+      rightAlignedViewport < margin && leftAlignedViewport + width <= viewportWidth - margin
+    popup.classList.toggle('tiao-popup-left', openLeft)
+    const desiredViewport = openLeft ? leftAlignedViewport : rightAlignedViewport
+    const clampedViewport =
+      Number.isFinite(viewportWidth) && width > 0
+        ? Math.min(
+            Math.max(margin, desiredViewport),
+            Math.max(margin, viewportWidth - margin - width),
+          )
+        : desiredViewport
+    popup.style.left = `${
+      Number.isFinite(viewportWidth) && rect.width > 0
+        ? clampedViewport - paneRect.left
+        : Math.max(4, rect.right - paneRect.left - width)
+    }px`
   }
 
   const onPointerDown = (e: PointerEvent) => {

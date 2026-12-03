@@ -170,6 +170,16 @@ export function pinIcon(): SVGSVGElement {
   ])
 }
 
+/** Lucide "pin-off". */
+export function pinOffIcon(): SVGSVGElement {
+  return lucideIcon('pin-off', [
+    svgPath('M12 17v5'),
+    svgPath('M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89'),
+    svgPath('m2 2 20 20'),
+    svgPath('M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11'),
+  ])
+}
+
 /** the logo's three nodes, mid-wander; the playground favicon draws the same shape */
 const LOGO_NODES = [
   [35.5, 20.7],
