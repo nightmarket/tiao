@@ -90,7 +90,6 @@ function createIntervalRow(ctx: PluginContext<IntervalValue>): PluginView {
 
   const dodgeFor = (scrub: typeof minScrub, side: 'start' | 'end') =>
     dodgeReadout({
-      el,
       track,
       readout: scrub.element,
       text: scrub.input,

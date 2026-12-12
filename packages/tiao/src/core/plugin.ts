@@ -138,7 +138,7 @@ export class PluginRegistry {
 }
 
 /** Global registry shared by all panes; per-pane registries chain to it. */
-export const globalRegistry = new PluginRegistry()
+export const globalRegistry = /* @__PURE__ */ new PluginRegistry()
 
 export function registerPlugin(plugin: TiaoPlugin): void {
   globalRegistry.register(plugin)

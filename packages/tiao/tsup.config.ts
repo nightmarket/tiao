@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { defineConfig } from 'tsup'
 
 export default defineConfig({
@@ -24,4 +25,18 @@ export default defineConfig({
   splitting: true,
   external: ['react', 'mediabunny', 'motion'],
   loader: { '.css': 'text', '.woff2': 'dataurl' },
+  esbuildPlugins: [
+    {
+      name: 'tiao-styles',
+      setup(build) {
+        // Load the same compact stylesheet for manual imports and automatic injection.
+        build.onResolve({ filter: /^\.\/styles\.css\?raw$/ }, async ({ resolveDir }) => {
+          const source = resolve(resolveDir, 'styles.css')
+          const outfile = resolve('dist/tiao.css')
+          await build.esbuild.build({ entryPoints: [source], outfile, minifyWhitespace: true })
+          return { path: outfile, watchFiles: [source] }
+        })
+      },
+    },
+  ],
 })

@@ -1,22 +1,22 @@
 import { spring } from 'motion'
-import css from './styles.css'
+import css from './styles.css?raw'
 
 const STYLES_MARKER = '--tiao-styles-loaded'
 
 /**
- * Motion springs: [visual duration in s, bounce]. CSS transitions run them as
+ * Motion springs. CSS transitions run them as
  * `--tiao-spring-<name>` timings ("<ms> linear(…)"), falling back to plain
  * eases where these aren't injected; JS animations use them through motion.
  */
 export const SPRINGS = {
   /** pane and folder bodies opening and closing, and their carets turning */
-  collapse: [0.24, 0],
+  collapse: { type: spring, visualDuration: 0.24, bounce: 0 },
   /** a tab strip's pill sliding to the picked tab */
-  select: [0.22, 0],
+  select: { type: spring, visualDuration: 0.22, bounce: 0 },
   /** a row's changed dot growing in as its label makes room */
-  changed: [0.2, 0],
+  changed: { type: spring, visualDuration: 0.2, bounce: 0 },
   /** slider readouts hopping clear of a handlebar, and moving there as a quiet row is hovered */
-  dodge: [0.2, 0],
+  dodge: { type: spring, visualDuration: 0.2, bounce: 0 },
 } as const
 
 /** Trim trailing <1% asymptotic tail on zero-bounce springs so layout transitions don't linger sub-pixel. */
@@ -37,7 +37,10 @@ function springCss(duration: number, bounce: number): string {
 let springsCss: string | null = null
 function getSpringsCss(): string {
   springsCss ??= `:root { ${Object.entries(SPRINGS)
-    .map(([name, [duration, bounce]]) => `--tiao-spring-${name}: ${springCss(duration, bounce)};`)
+    .map(
+      ([name, { visualDuration, bounce }]) =>
+        `--tiao-spring-${name}: ${springCss(visualDuration, bounce)};`,
+    )
     .join(' ')} }`
   return springsCss
 }

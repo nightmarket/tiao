@@ -3,11 +3,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import react from '@vitejs/plugin-react'
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, normalizePath, transformWithEsbuild } from 'vite'
 
 // Alias @nightmarket/tiao subpaths to package sources so edits HMR without a rebuild.
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const tiaoSrc = path.join(repoRoot, 'packages/tiao/src')
+const styles = normalizePath(path.join(tiaoSrc, 'core/styles.css'))
 
 const aliases = [
   { find: /^@nightmarket\/tiao$/, replacement: path.join(tiaoSrc, 'lazy/index.ts') },
@@ -48,27 +49,29 @@ const aliases = [
   },
 ]
 
-/** tsup loads .css as text (`loader: { '.css': 'text' }`); match that for package sources. */
-function cssAsText(): Plugin {
-  return {
-    name: 'tiao-css-as-text',
-    enforce: 'pre',
-    async resolveId(source, importer) {
-      if (!importer || source.includes('?') || !source.endsWith('.css')) return null
-      if (!importer.startsWith(tiaoSrc + path.sep)) return null
-      const resolved = await this.resolve(source, importer, { skipSelf: true })
-      if (!resolved || resolved.external) return null
-      return `${resolved.id}?raw`
-    },
-  }
-}
-
 const { version } = JSON.parse(
   readFileSync(path.join(repoRoot, 'packages/tiao/package.json'), 'utf8'),
 )
 
 export default defineConfig({
-  plugins: [react(), cssAsText()],
+  plugins: [
+    react(),
+    {
+      name: 'tiao-styles',
+      apply: 'build',
+      enforce: 'pre',
+      async load(id) {
+        if (id !== `${styles}?raw`) return
+        // Match the package build. Vite's ?inline also rewrites colors and merges rules.
+        const { code } = await transformWithEsbuild(readFileSync(styles, 'utf8'), styles, {
+          loader: 'css',
+          minifyWhitespace: true,
+          sourcemap: false,
+        })
+        return `export default ${JSON.stringify(code)}`
+      },
+    },
+  ],
   // the docs show the version the package will publish as
   define: { __TIAO_VERSION__: JSON.stringify(version) },
   resolve: {
