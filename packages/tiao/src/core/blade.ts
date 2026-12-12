@@ -1,4 +1,3 @@
-import { spring } from 'motion'
 import { animate } from 'motion/mini'
 import { h, icon, longPress, selectTab, withDocument } from './dom'
 import { Emitter } from './emitter'
@@ -1004,12 +1003,6 @@ export class TabPageApi extends Container {
   }
 }
 
-const COLLAPSE_SPRING = {
-  type: spring,
-  visualDuration: SPRINGS.collapse[0],
-  bounce: SPRINGS.collapse[1],
-}
-
 /**
  * A folder whose heading is its page titles: the picked one reads as the
  * title, and its page fills the body. Picking the open page's title folds the
@@ -1092,7 +1085,7 @@ export class TabApi extends Item {
     this.applySelection()
     const to = clip.offsetHeight
     if (!this._expanded || from === to) return
-    this.resize = animate(clip, { height: [`${from}px`, `${to}px`] }, COLLAPSE_SPRING)
+    this.resize = animate(clip, { height: [`${from}px`, `${to}px`] }, SPRINGS.collapse)
     this.resize.finished.then(() => clip.style.removeProperty('height'))
   }
 

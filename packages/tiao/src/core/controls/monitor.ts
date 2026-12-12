@@ -107,7 +107,7 @@ const now = () => (typeof performance !== 'undefined' ? performance.now() : Date
 /** Writes `el`'s text at once, then at most every `ms`, the latest text landing when the wait ends. */
 function throttledText(el: HTMLElement, ms: number) {
   let last = -Infinity
-  let pending: string | null = null
+  let pending = ''
   let timer: ReturnType<typeof setTimeout> | 0 = 0
   const write = (text: string) => {
     last = now()
@@ -115,20 +115,21 @@ function throttledText(el: HTMLElement, ms: number) {
   }
   return {
     set(text: string) {
+      if (timer) {
+        pending = text
+        return
+      }
       const wait = last + ms - now()
-      if (wait <= 0 && !timer) {
+      if (wait <= 0) {
         write(text)
         return
       }
       pending = text
-      timer ||= setTimeout(
-        () => {
-          timer = 0
-          if (pending !== null) write(pending)
-          pending = null
-        },
-        Math.max(0, wait),
-      )
+      timer = setTimeout(() => {
+        timer = 0
+        write(pending)
+        pending = ''
+      }, wait)
     },
     dispose() {
       if (timer) clearTimeout(timer)
@@ -173,6 +174,7 @@ export function createGraph(
   const explicitMax = ctx.options.max
   const hasMin = typeof explicitMin === 'number' && Number.isFinite(explicitMin)
   const hasMax = typeof explicitMax === 'number' && Number.isFinite(explicitMax)
+  const trackRange = labelText !== null || !hasMin || !hasMax
   const format = ctx.options.format ?? formatNumber
 
   let width = 0
@@ -222,6 +224,21 @@ export function createGraph(
     paintAlpha = Number.isFinite(configuredOpacity)
       ? Math.min(1, Math.max(0, configuredOpacity))
       : 0.28
+  }
+
+  const includeSample = (v: number) => {
+    if (v < observedMin) {
+      observedMin = v
+      observedMinCount = 1
+    } else if (v === observedMin) {
+      observedMinCount++
+    }
+    if (v > observedMax) {
+      observedMax = v
+      observedMaxCount = 1
+    } else if (v === observedMax) {
+      observedMaxCount++
+    }
   }
 
   const updateLabel = () => {
@@ -379,50 +396,25 @@ export function createGraph(
       }
       // Keep a transient invalid reading from poisoning the rolling scale.
       if (!Number.isFinite(v)) return
-      let removed: number | undefined
       if (count === bufferSize) {
-        removed = buffer[start]!
+        const removed = buffer[start]
+        if (removed === observedMin) observedMinCount--
+        if (removed === observedMax) observedMaxCount--
+        buffer[start] = v
         start = (start + 1) % bufferSize
       } else {
-        count++
+        buffer[count++] = v
       }
-      buffer[(start + count - 1) % bufferSize] = v
-      if (removed === observedMin) observedMinCount--
-      if (removed === observedMax) observedMaxCount--
-      if (v < observedMin) {
-        observedMin = v
-        observedMinCount = 1
-      } else if (v === observedMin) {
-        observedMinCount++
-      }
-      if (v > observedMax) {
-        observedMax = v
-        observedMaxCount = 1
-      } else if (v === observedMax) {
-        observedMaxCount++
-      }
-      if (observedMinCount === 0 || observedMaxCount === 0) {
-        observedMin = sampleAt(0)
-        observedMax = observedMin
-        observedMinCount = 0
-        observedMaxCount = 0
-        for (let i = 0; i < count; i++) {
-          const sample = sampleAt(i)
-          if (sample < observedMin) {
-            observedMin = sample
-            observedMinCount = 1
-          } else if (sample === observedMin) {
-            observedMinCount++
-          }
-          if (sample > observedMax) {
-            observedMax = sample
-            observedMaxCount = 1
-          } else if (sample === observedMax) {
-            observedMaxCount++
-          }
+      if (trackRange) {
+        includeSample(v)
+        // Only rescan when the last copy of an extreme leaves the window.
+        if (observedMinCount === 0 || observedMaxCount === 0) {
+          observedMin = Infinity
+          observedMax = -Infinity
+          for (let i = 0; i < count; i++) includeSample(sampleAt(i))
         }
+        if (visible) updateLabel()
       }
-      if (visible) updateLabel()
       scheduleDraw()
     }),
   )

@@ -223,9 +223,6 @@ const MAX_HEIGHT = 2000
 /** gap between co-anchored floating panes; matches the default window inset */
 const PACK_GAP = 8
 
-/** until .tiao-folder-body's grid-template-rows spring has visually landed */
-const FOLDER_EXPAND_MS = SPRINGS.collapse[0] * 1000
-
 const panes = new Map<string, Pane>()
 
 /** all live floating panes (for the global H toggle) */
@@ -507,7 +504,10 @@ function presentRows(p: Pane, rows: BindingApi<unknown>[]): boolean {
   p.expanded = true
   for (const b of rows) b.flash()
   // after the folders finish opening, so the row is where it will stay
-  setTimeout(() => rows[0]?.element.scrollIntoView?.({ block: 'nearest' }), FOLDER_EXPAND_MS)
+  setTimeout(
+    () => rows[0]?.element.scrollIntoView?.({ block: 'nearest' }),
+    SPRINGS.collapse.visualDuration * 1000,
+  )
   return wasHidden
 }
 
@@ -559,7 +559,7 @@ interface NotchState {
   mode?: PaneMode | undefined
 }
 
-const notchStore = jsonStore<NotchState>('tiao:notch')
+const notchStore = /* @__PURE__ */ jsonStore<NotchState>('tiao:notch')
 
 function readNotchState(): NotchState {
   return notchStore.get()

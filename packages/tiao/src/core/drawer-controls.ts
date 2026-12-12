@@ -9,7 +9,7 @@ interface DrawerControlsState {
   corner?: DrawerCorner | undefined
 }
 
-const store = jsonStore<DrawerControlsState>('tiao:mobile')
+const store = /* @__PURE__ */ jsonStore<DrawerControlsState>('tiao:mobile')
 
 /** finger travel that turns a press into a drag; anything shorter is a tap */
 const DRAG_SLOP = 8

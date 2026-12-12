@@ -1,4 +1,3 @@
-import { spring } from 'motion'
 import { animate } from 'motion/mini'
 import { h, setEwCursor, setRowActive, startDrag } from '../dom'
 import { SPRINGS } from '../styles'
@@ -10,8 +9,8 @@ interface TrackState {
   width: number
   inset: number
   size: number
-  fill: HTMLElement | null
-  handles: HTMLElement | null
+  fill: HTMLElement
+  handles: HTMLElement
   measured: boolean
   lastStartX: number
   lastEndX: number
@@ -41,7 +40,7 @@ export function createSliderTrack(): HTMLElement {
 
 function syncHandles(state: TrackState): void {
   const { handles, width: w, inset, size, startPct, endPct } = state
-  if (!handles || w <= 0 || Number.isNaN(endPct)) return
+  if (w <= 0 || Number.isNaN(endPct)) return
   const maxBar = Math.max(inset, w - inset - size)
   const endX = clamp((endPct / 100) * w - inset - size, inset, maxBar)
   const startX = clamp((startPct / 100) * w + inset, inset, maxBar)
@@ -61,35 +60,18 @@ function syncHandles(state: TrackState): void {
 
 /** Percent span of the filled band; fill clips and handlebars transform against these. */
 export function setSliderFillRange(track: HTMLElement, startPct: number, endPct: number): void {
-  let state = trackStates.get(track)
-  if (!state) {
-    state = {
-      startPct: NaN,
-      endPct: NaN,
-      width: 0,
-      inset: 5,
-      size: 2,
-      fill: track.querySelector('.tiao-slider-fill'),
-      handles: track.querySelector('.tiao-slider-handles'),
-      measured: false,
-      lastStartX: NaN,
-      lastEndX: NaN,
-    }
-    trackStates.set(track, state)
-  }
-  if (state.startPct === startPct && state.endPct === endPct) return
+  const state = trackStates.get(track)
+  if (!state || (state.startPct === startPct && state.endPct === endPct)) return
   state.startPct = startPct
   state.endPct = endPct
   const start = `${startPct}%`
   const end = `${endPct}%`
   track.style.setProperty('--tiao-fill-start', start)
   track.style.setProperty('--tiao-fill-end', end)
-  if (state.fill) {
-    state.fill.style.clipPath = `inset(0 ${100 - endPct}% 0 ${start} round var(--tiao-fill-radius, var(--tiao-radius-sm)))`
-  }
+  state.fill.style.clipPath = `inset(0 ${100 - endPct}% 0 ${start} round var(--tiao-fill-radius, var(--tiao-radius-sm)))`
   if (state.width > 0) {
     syncHandles(state)
-  } else if (state.handles) {
+  } else {
     state.handles.style.setProperty('--tiao-fallback-start', start)
     state.handles.style.setProperty('--tiao-fallback-end', end)
   }
@@ -102,7 +84,6 @@ const READOUT_HYSTERESIS = 4
 
 /** a registered length (styles.css), so WAAPI interpolates it */
 const HOP_OFFSET = '--tiao-readout-offset'
-const DODGE_SPRING = { type: spring, visualDuration: SPRINGS.dodge[0], bounce: SPRINGS.dodge[1] }
 
 /** track geometry in px, as .tiao-slider and the readout field lay it out */
 export interface ReadoutGeometry {
@@ -297,8 +278,6 @@ function observeTrackWidth(track: HTMLElement, listener: TrackWidthListener): ()
  * translate). Returns the per-render update, fed the handle's fill percentage.
  */
 export function dodgeReadout(opts: {
-  /** control root */
-  el: HTMLElement
   track: HTMLElement
   /** the absolutely placed element that moves */
   readout: HTMLElement
@@ -364,7 +343,7 @@ export function dodgeReadout(opts: {
     if (!delta || !readout.animate) return
     hop?.stop()
     const from = delta + (Number.parseFloat(readout.style.getPropertyValue(HOP_OFFSET)) || 0)
-    hop = animate(readout, { [HOP_OFFSET]: [`${from}px`, '0px'] }, DODGE_SPRING)
+    hop = animate(readout, { [HOP_OFFSET]: [`${from}px`, '0px'] }, SPRINGS.dodge)
   }
   opts.onDispose(() => hop?.stop())
 
@@ -521,11 +500,6 @@ export function bindSliderTrack(opts: {
   beginRelativeDrag(e: PointerEvent, apply: (delta: number, last: boolean) => void): void
 } {
   const { el, track, min, max, handlers } = opts
-  let rect: DOMRect | null = null
-  const fromPointer = (clientX: number) => {
-    rect ??= track.getBoundingClientRect()
-    return mapRange(clientX, rect.left, rect.right, min, max)
-  }
   const setTrackActive = (on: boolean) => {
     el.classList.toggle('tiao-slider-dragging', on)
     setRowActive(el, on)
@@ -533,7 +507,8 @@ export function bindSliderTrack(opts: {
   }
   const onPointerDown = (e: PointerEvent) => {
     if (e.button !== 0) return
-    rect = track.getBoundingClientRect()
+    const { left, right } = track.getBoundingClientRect()
+    const fromPointer = (clientX: number) => mapRange(clientX, left, right, min, max)
     setTrackActive(true)
     const raw = fromPointer(e.clientX)
     handlers.onDragStart?.(raw)

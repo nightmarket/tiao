@@ -45,7 +45,7 @@ export function createPerfPane(options: PerfPaneOptions = {}): PerfPaneApi {
   }
 }
 
-const INT_FORMAT = new Intl.NumberFormat('en-US')
+const INT_FORMAT = /* @__PURE__ */ new Intl.NumberFormat('en-US')
 const round = (v: number) => String(Math.round(v))
 const ms = (v: number) => v.toFixed(2)
 const int = (v: number) => INT_FORMAT.format(Math.round(v))

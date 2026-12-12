@@ -58,7 +58,6 @@ function createSliderRow(ctx: PluginContext<number>, min: number, max: number): 
 
   const dodges = [
     dodgeReadout({
-      el,
       track,
       readout: scrub.element,
       text: scrub.input,

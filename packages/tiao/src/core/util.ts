@@ -31,21 +31,18 @@ export function decimalCount(n: number): number {
 export function formatNumber(v: number, step?: number): string {
   if (!Number.isFinite(v)) return String(v)
   if (step === undefined) {
+    if (Number.isInteger(v)) return String(v)
     // no step: trim trailing zeros — precision isn't meaningful
-    return String(Number(v.toFixed(suggestedDecimals(v))))
+    const abs = Math.abs(v)
+    return String(Number(v.toFixed(abs >= 100 ? 0 : abs >= 1 ? 2 : 3)))
   }
-  const min = decimalCount(step)
-  // count significant decimals in the value without float noise
-  const trimmed = v.toFixed(12).replace(/\.?0+$/, '')
-  const valueDecimals = trimmed.includes('.') ? trimmed.length - trimmed.indexOf('.') - 1 : 0
-  return v.toFixed(Math.min(Math.max(min, valueDecimals), 12))
-}
-
-function suggestedDecimals(v: number): number {
-  const abs = Math.abs(v)
-  if (abs === 0 || abs >= 100) return 0
-  if (abs >= 1) return 2
-  return 3
+  const min = Math.min(decimalCount(step), 12)
+  if (Number.isInteger(v)) return v.toFixed(min)
+  // Round away float noise once, then trim only the zeros beyond the step precision.
+  const fixed = v.toFixed(12)
+  let end = fixed.length
+  while (end > fixed.length - 12 + min && fixed[end - 1] === '0') end--
+  return fixed.slice(0, fixed[end - 1] === '.' ? end - 1 : end)
 }
 
 const NON_NUMBER = /[^\d.eE+-]/g
