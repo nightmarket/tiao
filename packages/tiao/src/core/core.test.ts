@@ -7,11 +7,13 @@ import {
   parseColor,
   serializeColor,
 } from './controls/color-model'
+import { createGraph } from './controls/monitor'
 import { readoutOffset } from './controls/slider'
 import { setEwCursor } from './dom'
 import { Pane } from './pane'
 import { registerPlugin } from './plugin'
 import { formatNumber, jsonStore, setTiaoStorage, snap, withoutPersisting } from './util'
+import { Value } from './value'
 
 beforeEach(() => {
   document.body.innerHTML = ''
@@ -1632,6 +1634,40 @@ describe('Pane registry and chrome', () => {
     expect(labelEl.textContent).toBe('FPS (80-140)')
     pane.dispose()
     vi.useRealTimers()
+  })
+
+  it('tracks repeated extrema across graph wraps and flushes only the latest text', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const value = new Value(0)
+    const dispose: (() => void)[] = []
+    const graph = createGraph({
+      value,
+      options: { label: 'FPS', min: 0, max: 100, bufferSize: 3 },
+      onDispose: (fn) => dispose.push(fn),
+    })
+    const label = graph.querySelector('.tiao-graph-label')
+    const number = graph.querySelector('.tiao-graph-number')
+    const sample = (v: number) => value.set(v, { sample: true })
+    try {
+      for (const v of [2, 2, 8, 5]) sample(v)
+      vi.advanceTimersByTime(249)
+      expect(number?.textContent).toBe('2')
+      expect(label?.textContent).toBe('FPS (No Change)')
+      vi.advanceTimersByTime(1)
+      expect(number?.textContent).toBe('5')
+      expect(label?.textContent).toBe('FPS (2-8)')
+      sample(7)
+      sample(NaN)
+      vi.advanceTimersByTime(250)
+      expect(number?.textContent).toBe('NaN')
+      expect(label?.textContent).toBe('FPS (5-8)')
+      sample(6)
+      vi.advanceTimersByTime(250)
+      expect(label?.textContent).toBe('FPS (5-7)')
+    } finally {
+      for (const fn of dispose) fn()
+      vi.useRealTimers()
+    }
   })
 
   it('resolves graph paint once per theme, not on every draw', () => {
@@ -4490,5 +4526,11 @@ describe('number utils', () => {
     expect(formatNumber(3, 1)).toBe('3')
     // finer Alt-nudge digits still show when present
     expect(formatNumber(5.01, 0.1)).toBe('5.01')
+    expect(formatNumber(0.1 + 0.2, 0.01)).toBe('0.30')
+    expect(formatNumber(1.9999999999999998, 1)).toBe('2')
+    expect(formatNumber(-1e-14, 0.1)).toBe('-0.0')
+    expect(formatNumber(0.5, 1e-15)).toBe('0.500000000000')
+    expect(formatNumber(1e21, 0.01)).toBe('1e+21')
+    expect(formatNumber(-0)).toBe('0')
   })
 })

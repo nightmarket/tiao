@@ -24,20 +24,15 @@ export function keyFor(folderPath: string[], name: string): string {
   return [...folderPath, name].join('.')
 }
 
-export interface ValueKey {
-  name: string
-  key: string
-  initial: unknown
-}
+type ValueKeys = Map<string, { key: string; initial: unknown }>
 
 export interface ControlsInit<S extends Schema> {
   paneId: string
   folderPath: string[]
   schema: S
   options: UseControlsOptions
-  valueKeys: ValueKey[]
+  valueKeys: ValueKeys
   keys: string[]
-  initials: Map<string, unknown>
 }
 
 /** Resolve the hook's overloaded arguments into everything keyed off the schema. */
@@ -56,29 +51,27 @@ export function initControls<S extends Schema>(
   const paneOpt = options.pane
   const paneId = typeof paneOpt === 'string' ? paneOpt : (paneOpt?.id ?? DEFAULT_PANE_ID)
   const folderPath = folder ? folder.split('.').filter(Boolean) : []
-  const valueKeys: ValueKey[] = []
-  collectValueKeys(schema, folderPath, valueKeys)
-  const initials = new Map(valueKeys.map((v) => [v.name, v.initial]))
-
-  return {
-    paneId,
-    folderPath,
-    schema,
-    options,
-    valueKeys,
-    keys: valueKeys.map((v) => v.key),
-    initials,
-  }
+  const valueKeys: ValueKeys = new Map()
+  const keys: string[] = []
+  collectValueKeys(schema, folderPath, valueKeys, keys)
+  return { paneId, folderPath, schema, options, valueKeys, keys }
 }
 
-function collectValueKeys(schema: Schema, folderPath: string[], out: ValueKey[]): void {
+function collectValueKeys(
+  schema: Schema,
+  folderPath: string[],
+  out: ValueKeys,
+  keys: string[],
+): void {
   for (const [name, item] of Object.entries(schema)) {
     if (isButton(item) || isButtonGroup(item) || isMonitor(item)) continue
     if (isTabs(item)) {
-      for (const page of Object.values(item.pages)) collectValueKeys(page, folderPath, out)
+      for (const page of Object.values(item.pages)) collectValueKeys(page, folderPath, out, keys)
       continue
     }
-    out.push({ name, key: keyFor(folderPath, name), initial: itemValue(item) })
+    const key = keyFor(folderPath, name)
+    keys.push(key)
+    out.set(name, { key, initial: itemValue(item) })
   }
 }
 
@@ -92,7 +85,7 @@ function collectValueKeys(schema: Schema, folderPath: string[], out: ValueKey[])
  */
 export function useControlValues<S extends Schema>(
   store: ControlStore,
-  { folderPath, valueKeys, keys, initials }: ControlsInit<S>,
+  { folderPath, valueKeys, keys }: ControlsInit<S>,
   setValue: (key: string, value: unknown) => void,
 ): ControlsResult<S> {
   // biome-ignore lint/correctness/useExhaustiveDependencies: stable for the hook's lifetime
@@ -101,13 +94,16 @@ export function useControlValues<S extends Schema>(
   // biome-ignore lint/correctness/useExhaustiveDependencies: captured on first render
   const $set = useCallback((patch: Record<string, unknown>) => {
     store.batch(() => {
-      for (const [name, v] of Object.entries(patch)) setValue(keyFor(folderPath, name), v)
+      for (const [name, v] of Object.entries(patch)) {
+        setValue(valueKeys.get(name)?.key ?? keyFor(folderPath, name), v)
+      }
     })
   }, [])
   // biome-ignore lint/correctness/useExhaustiveDependencies: captured on first render
   const $get = useCallback((name: string) => {
-    const key = keyFor(folderPath, name)
-    return store.has(key) ? store.get(key) : initials.get(name)
+    const entry = valueKeys.get(name)
+    const key = entry?.key ?? keyFor(folderPath, name)
+    return store.has(key) ? store.get(key) : entry?.initial
   }, [])
 
   const cache = useRef<{ version: number; result: ControlsResult<S> } | null>(null)
@@ -116,7 +112,7 @@ export function useControlValues<S extends Schema>(
     const version = store.version(keys)
     if (!cache.current || cache.current.version !== version) {
       const values: Record<string, unknown> = { $set, $get }
-      for (const { name, key, initial } of valueKeys) {
+      for (const [name, { key, initial }] of valueKeys) {
         values[name] = store.has(key) ? store.get(key) : initial
       }
       cache.current = { version, result: values as ControlsResult<S> }
